@@ -5,7 +5,13 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST="$DIR/dist"
-VERSION="${LLMD_VERSION:-0.2.0}"
+# the dev fallback must sort ABOVE every published release AND above
+# the llmd-llamacpp Breaks/Breaks cutoff (<< 0.12): a 0.2.0 fallback
+# once made the carrier break the rerank package built next to it,
+# because 0.2.0 << 0.12 is true in dpkg ordering. The tilde keeps a
+# dev build below the real 0.12.0 tag. Bump this with each release
+# branch (docs/releasing.md step 9).
+VERSION="${LLMD_VERSION:-0.12.0~dev}"
 LLMFIT_VERSION="0.9.36"
 mkdir -p "$DIST"
 

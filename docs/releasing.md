@@ -32,8 +32,8 @@ order, because the post-tag half is the half that gets forgotten.
    qcow2 parts. The previous release shows the expected set (14 assets).
 7. The demo: download the TAG run's `terminal-demo` artifact, then
    verify before swapping - `grep -c "X.Y.0" demo.svg` above zero,
-   `grep -c "0.2.0" demo.svg` exactly zero (0.2.0 is the dev fallback
-   version; seeing it means a branch-run artifact) - and commit it as
+   `grep -c "~dev" demo.svg` exactly zero (X.Y.0~dev is the dev
+   fallback version; seeing it means a branch-run artifact) - and commit it as
    `branding/demo-quickstart.svg` directly on main.
 8. Confirm the apt repository answers with the new version:
    the upgrade-test job on the next push proves it end to end, and
@@ -42,9 +42,14 @@ order, because the post-tag half is the half that gets forgotten.
 9. Only now branch `release/X.Y+1` from the updated main. A branch cut
    before the merge is missing the whole previous cycle and must be
    deleted and recut, not rebased by hand.
+10. First commit on the new branch: bump the dev fallback in
+   `packages/build-debs.sh` to `X.Y+1.0~dev`. Branch builds must sort
+   above every published release (the upgrade-test depends on it) and
+   above any versioned Breaks/Replaces cutoff, while the tilde keeps
+   them below the real tag.
 
 ## Announcing
 
-10. The distribution pack for the release references files on main:
+11. The distribution pack for the release references files on main:
     publish only after the tag, and only when there is time to answer
     comments in the first hours.
