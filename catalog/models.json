@@ -552,6 +552,22 @@
       "digests": {
         "Q8_0": "sha256:127e8833aa16c6839613cd08df5409440302e8c61e90617914b3100f2141411a"
       }
+    },
+    {
+      "id": "hf.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF",
+      "family": "Granite 3.1 3B-A800M Instruct (MoE, 800M active)",
+      "license": "Apache-2.0",
+      "tier": "cpu",
+      "engines": [
+        "llamacpp"
+      ],
+      "files": [
+        {
+          "name": "granite-3.1-3b-a800m-instruct-Q4_K_M.gguf",
+          "sha256": "48e0edcd578fd4462f26127f04c651d0e650741110185297741089aea01a82b3",
+          "url": "https://huggingface.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF/resolve/main/granite-3.1-3b-a800m-instruct-Q4_K_M.gguf"
+        }
+      ]
     }
   ]
 }
