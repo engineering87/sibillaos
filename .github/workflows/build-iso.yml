@@ -1453,8 +1453,15 @@ jobs:
           # the client secret arrives on stdin, as the command demands
           printf 'ci-client-secret' | sudo sibilla oidc enable \
             http://127.0.0.1:5556/dex sibillaos http://127.0.0.1:3000
-          # unauthenticated browsers are redirected to the provider
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
+          # unauthenticated browsers are redirected to the provider.
+          # oauth2-proxy answers only after its OIDC discovery: a probe
+          # fired too early gets a 502 from caddy, so retry briefly
+          code=""
+          for _ in $(seq 1 15); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
+            [ "$code" = "302" ] && break
+            sleep 2
+          done
           [ "$code" = "302" ] || { echo "expected a login redirect, got $code"
             sudo journalctl -u llmd-oidc.service --no-pager | tail -20; RC=1; }
           # the whole authorization-code dance, cookies and all
