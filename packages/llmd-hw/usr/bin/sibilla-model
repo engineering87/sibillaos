@@ -293,6 +293,15 @@ cmd_use() {
       # projectors, which registries cannot deliver in one pull.
       local entry
       entry=$(jq -c --arg id "${model%%:*}"         '[.models[] | select(.id == $id)][0] // empty' "$CATALOG")
+      # a sidecar model (reranker, guard) shares the binary but is
+      # never the chat model; its own enable command manages it
+      local lrole
+      lrole=$(echo "$entry" | jq -r '.role? // empty' 2>/dev/null)
+      if [[ -n "$lrole" ]]; then
+        echo "$model is the $lrole model and cannot be the served chat model." >&2
+        echo "its own command manages it (e.g. sudo sibilla $lrole enable)" >&2
+        exit 1
+      fi
       if [[ -z "$entry" ]] || ! echo "$entry" | jq -e '.files? | length > 0' >/dev/null 2>&1; then
         echo "the llamacpp engine serves catalog entries with a files list; $model has none" >&2
         exit 1

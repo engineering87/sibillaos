@@ -73,10 +73,14 @@ jobs:
           # every file needs a name, a bare-hex sha256 and an https
           # URL (sharded GGUFs and multimodal projectors are separate
           # files, which is the point of the convention)
+          # role-bearing entries (reranker, guard) ride the same binary
+          # but are managed by their own enable commands with their own
+          # digest pins: the files[] convention is for chat models
           jq -e '[.models[] | select(.engines[]? == "llamacpp")
+                  | select((.role? // "") == "")
                   | select((.files? // []) | length == 0)] | length == 0' \
             catalog/models.json >/dev/null \
-            || { echo "a llamacpp entry has no files list"; exit 1; }
+            || { echo "a llamacpp chat entry has no files list"; exit 1; }
           jq -e '[.models[] | select(.engines[]? == "llamacpp") | .files[]?
                   | select(((.name? // "") == "")
                            or ((.sha256? // "") | test("^[0-9a-f]{64}$") | not)
