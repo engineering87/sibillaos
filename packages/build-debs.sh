@@ -198,13 +198,13 @@ build_llmd_speech
 # llama.cpp's server is repackaged from the pinned upstream build for
 # the reranking sidecar, same discipline as whisper.cpp: numbered
 # build releases, hashes recorded here at pin time (GitHub publishes
-# per-asset sha256 digests), fail closed on any mismatch. b11669 is
-# the build the upstream v0.7.0 release points at. Only llama-server
+# per-asset sha256 digests), fail closed on any mismatch. b13368 is
+# the build the upstream v1.2.0 release points at. Only llama-server
 # and its shared libraries are shipped: the tarball's other tools are
 # dead weight on an appliance.
-LLAMACPP_TAG="b11669"
-LLAMACPP_SHA256_AMD64="cf07c1c112d709bd67e522017471de57ed0ec8bea031d732c5422351c07f65ac"
-LLAMACPP_SHA256_ARM64="9ac6fda2058d35677608a06f751a50122ddfa4ce0ddb7f084466b8e79b6d4a99"
+LLAMACPP_TAG="b13368"
+LLAMACPP_SHA256_AMD64="20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"
+LLAMACPP_SHA256_ARM64="d8d87879ea308f4f3e6bfcd2ed2b913e39da20d1da890958607be6aa51494580"
 build_llmd_rerank() {
   local staging asset base want unpack srv
   base="https://github.com/ggml-org/llama.cpp/releases/download/$LLAMACPP_TAG"
