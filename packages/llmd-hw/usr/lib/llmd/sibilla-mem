@@ -36,6 +36,12 @@ case "$ENGINE" in
     # line is the unit's own memory, printed with the services below
     s_kv "resident:" "vllm serves $(cat /etc/llmd/model 2>/dev/null || echo '-') (resident for the process lifetime)"
     ;;
+  llamacpp)
+    # llama-server keeps its single model resident for the process
+    # lifetime; the unit's own memory is printed with the services
+    # below
+    s_kv "resident:" "llamacpp serves $(cat /etc/llmd/model 2>/dev/null || echo '-') (resident for the process lifetime)"
+    ;;
   *)
     ps_json=$(curl -s -m 5 http://127.0.0.1:11434/api/ps 2>/dev/null || true)
     count=$(echo "$ps_json" | jq -r '.models | length' 2>/dev/null || echo "")
@@ -59,7 +65,7 @@ esac
 
 # --- what the llmd services themselves hold (resident set via systemd)
 s_rule
-for unit in ollama.service vllm.service llmd-speech.service llmd-rerank.service llmd-guard-model.service llmd-guard-proxy.service llmd-mcp.service caddy.service; do
+for unit in ollama.service vllm.service llamacpp.service llmd-speech.service llmd-rerank.service llmd-guard-model.service llmd-guard-proxy.service llmd-mcp.service caddy.service; do
   cur=$(systemctl show -p MemoryCurrent --value "$unit" 2>/dev/null || true)
   [[ -z "$cur" || "$cur" == "[not set]" || "$cur" == "infinity" ]] && continue
   state=$(systemctl is-active "$unit" 2>/dev/null || true)

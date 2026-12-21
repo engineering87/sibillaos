@@ -32,7 +32,11 @@ def engine_upstream():
             engine = f.read().strip()
     except OSError:
         engine = "ollama"
-    return ("127.0.0.1", 8000) if engine == "vllm" else ("127.0.0.1", 11434)
+    if engine == "vllm":
+        return ("127.0.0.1", 8000)
+    if engine == "llamacpp":
+        return ("127.0.0.1", 8095)
+    return ("127.0.0.1", 11434)
 
 
 def last_user_text(body):

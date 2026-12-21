@@ -1,0 +1,31 @@
+[Unit]
+Description=SibillaOS llama.cpp engine
+Documentation=https://github.com/engineering87/sibillaos
+After=network.target
+# The unit stays dormant until an operator picks a model: sibilla
+# model use writes this env file, so a machine on another engine
+# never starts a second inference server.
+ConditionPathExists=/etc/llmd/llamacpp.env
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/llmd/llamacpp.env
+ExecStart=/usr/lib/llmd/llmd-llamacpp-engine
+Restart=on-failure
+RestartSec=2
+# Loopback only; authentication lives at the gateway, this unit never
+# reads the API keys. Standard SibillaOS sandbox: a dynamic user with
+# read access to the model store and nothing else.
+DynamicUser=yes
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target

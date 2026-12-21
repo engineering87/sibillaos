@@ -171,6 +171,10 @@ fi
 systemctl daemon-reload
 case "$engine" in
   vllm) systemctl start vllm.service ;;
+  # the llamacpp unit is gated on /etc/llmd/llamacpp.env, written by
+  # sibilla model use: enabling here arms boot activation, the first
+  # model switch starts it
+  llamacpp) systemctl enable llamacpp.service ;;
   *)    systemctl enable --now ollama.service ;;
 esac
 # access log directory: the caddy user only exists after its package

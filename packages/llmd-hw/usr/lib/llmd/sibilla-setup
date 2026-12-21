@@ -16,7 +16,7 @@ ENGINE=""
 
 usage() {
   cat <<USAGE
-usage: sibilla setup [--model MODEL_ID] [--engine ollama|vllm]
+usage: sibilla setup [--model MODEL_ID] [--engine ollama|vllm|llamacpp]
 
   Detect the hardware, install the engine if needed, pull a model and
   serve an OpenAI-compatible API on port 8080. Run as root.

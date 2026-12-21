@@ -109,7 +109,9 @@ build_pkg llmd-gateway       "Unified OpenAI-compatible gateway (Caddy)"        
 build_pkg llmd-firstboot     "First boot model download and service setup"            "llmd-hw, jq, curl"
 build_pkg llmd-webui         "Open WebUI chat interface (opt-in container)"           "podman (>= 4.4), llmd-gateway"
 build_pkg llmd-mcp           "Model Context Protocol server (opt-in, sibilla mcp)"    "python3, llmd-gateway"
-build_pkg llmd-guard         "Guard model stage for chat completions (opt-in)"         "python3, llmd-rerank, llmd-gateway, llmd-hw, curl, jq"
+build_pkg llmd-guard         "Guard model stage for chat completions (opt-in)"         "python3, llmd-llamacpp, llmd-gateway, llmd-hw, curl, jq"
+build_pkg llmd-rerank        "Local reranking behind the gateway (opt-in)"             "llmd-llamacpp, llmd-gateway, llmd-hw, curl, jq"
+build_pkg llmd-engine-llamacpp "llama.cpp engine for the large tier (opt-in)"          "llmd-llamacpp, llmd-gateway, llmd-hw, curl, jq"
 
 # oauth2-proxy is repackaged from the pinned upstream release; unlike
 # whisper.cpp, upstream publishes a per-asset checksum file, so the
@@ -195,17 +197,18 @@ EOF
 }
 build_llmd_speech
 
-# llama.cpp's server is repackaged from the pinned upstream build for
-# the reranking sidecar, same discipline as whisper.cpp: numbered
-# build releases, hashes recorded here at pin time (GitHub publishes
-# per-asset sha256 digests), fail closed on any mismatch. b13368 is
-# the build the upstream v1.2.0 release points at. Only llama-server
-# and its shared libraries are shipped: the tarball's other tools are
-# dead weight on an appliance.
+# llama.cpp's server is repackaged from the pinned upstream build into
+# its own carrier package, shared by the llamacpp engine and the
+# rerank/guard sidecars: one pinned llama.cpp on the machine, same
+# discipline as whisper.cpp (numbered build releases, hashes recorded
+# here at pin time from GitHub's per-asset sha256 digests, fail closed
+# on any mismatch). b13368 is the build the upstream v1.2.0 release
+# points at. Only llama-server and its shared libraries ship. The
+# binary lived inside llmd-rerank until 0.12, hence Replaces/Breaks.
 LLAMACPP_TAG="b13368"
 LLAMACPP_SHA256_AMD64="20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"
 LLAMACPP_SHA256_ARM64="d8d87879ea308f4f3e6bfcd2ed2b913e39da20d1da890958607be6aa51494580"
-build_llmd_rerank() {
+build_llmd_llamacpp() {
   local staging asset base want unpack srv
   base="https://github.com/ggml-org/llama.cpp/releases/download/$LLAMACPP_TAG"
   case "$DEB_ARCH" in
@@ -220,37 +223,34 @@ build_llmd_rerank() {
     || { echo "llama.cpp asset does not match the recorded sha256, refusing to build" >&2; exit 1; }
   staging=$(mktemp -d)
   unpack=$(mktemp -d)
-  cp -a "$DIR/llmd-rerank/." "$staging/"
   mkdir -p "$staging/DEBIAN" "$staging/usr/lib/llmd/llamacpp"
   tar -xzf "$DIST/$asset" -C "$unpack"
   srv=$(find "$unpack" -name llama-server -type f | head -1)
   [[ -n "$srv" ]] \
     || { echo "llama-server not present in the upstream tarball, refusing to build" >&2; exit 1; }
   cp "$srv" "$staging/usr/lib/llmd/llamacpp/"
-  # the shared libraries come as versioned files plus the .so.N
-  # symlinks the loader actually asks for: -type f alone drops the
-  # symlinks and the server dies with "cannot open shared object
-  # file"; cp -a keeps them as links, flattening keeps targets
-  # adjacent so they stay valid
+  # versioned library files plus the .so.N symlinks the loader asks
+  # for; cp -a keeps the links, flattening keeps their targets adjacent
   find "$unpack" \( -type f -o -type l \) -name '*.so*' \
     -exec cp -a {} "$staging/usr/lib/llmd/llamacpp/" \;
   rm -rf "$unpack"
-  find "$staging/usr/lib/llmd" "$staging/usr/bin" -type f -exec chmod 755 {} + 2>/dev/null || true
+  find "$staging/usr/lib/llmd" -type f -exec chmod 755 {} + 2>/dev/null || true
   cat > "$staging/DEBIAN/control" <<EOF
-Package: llmd-rerank
+Package: llmd-llamacpp
 Version: $VERSION
 Section: admin
 Priority: optional
 Architecture: $DEB_ARCH
-Depends: llmd-gateway, llmd-hw, curl, jq
+Replaces: llmd-rerank (<< 0.12)
+Breaks: llmd-rerank (<< 0.12)
 Maintainer: SibillaOS contributors
-Description: Local reranking behind the gateway (llama.cpp $LLAMACPP_TAG, opt-in)
+Description: Pinned llama.cpp server binary (llama.cpp $LLAMACPP_TAG, shared carrier)
 EOF
-  dpkg-deb --build --root-owner-group "$staging" "$DIST/llmd-rerank_${VERSION}_${DEB_ARCH}.deb"
+  dpkg-deb --build --root-owner-group "$staging" "$DIST/llmd-llamacpp_${VERSION}_${DEB_ARCH}.deb"
   rm -rf "$staging"
-  echo "OK llmd-rerank ($DEB_ARCH, llama.cpp $LLAMACPP_TAG)"
+  echo "OK llmd-llamacpp ($DEB_ARCH, llama.cpp $LLAMACPP_TAG)"
 }
-build_llmd_rerank
+build_llmd_llamacpp
 
 # llmfit is repackaged from the pinned upstream release so the ISO does
 # not depend on external installers at install time; the tarball is
@@ -297,7 +297,7 @@ Version: $VERSION
 Section: admin
 Priority: optional
 Architecture: all
-Depends: llmd-hw, llmd-engine-ollama, llmd-engine-vllm, llmd-gateway, llmd-firstboot, llmd-webui, llmd-mcp, llmd-speech, llmd-rerank, llmd-guard, llmd-oidc, llmd-llmfit
+Depends: llmd-hw, llmd-engine-ollama, llmd-engine-vllm, llmd-engine-llamacpp, llmd-llamacpp, llmd-gateway, llmd-firstboot, llmd-webui, llmd-mcp, llmd-speech, llmd-rerank, llmd-guard, llmd-oidc, llmd-llmfit
 Maintainer: SibillaOS contributors
 Description: SibillaOS LLM stack (metapackage)
  Pulls the SibillaOS components onto an existing Ubuntu system. After

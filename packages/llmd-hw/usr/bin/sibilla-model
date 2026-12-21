@@ -284,6 +284,58 @@ cmd_use() {
       echo "LLMD_MODEL=$model" > /etc/llmd/vllm.env
       systemctl restart vllm.service
       ;;
+    llamacpp)
+      # the llamacpp engine serves catalog entries only: every file a
+      # model needs is listed in the entry's files[] with its pinned
+      # URL and sha256, recorded at review time. Anything that does
+      # not match is refused, same fail-closed stance as the ollama
+      # digest gate. This also covers sharded GGUFs and multimodal
+      # projectors, which registries cannot deliver in one pull.
+      local entry
+      entry=$(jq -c --arg id "${model%%:*}"         '[.models[] | select(.id == $id)][0] // empty' "$CATALOG")
+      if [[ -z "$entry" ]] || ! echo "$entry" | jq -e '.files? | length > 0' >/dev/null 2>&1; then
+        echo "the llamacpp engine serves catalog entries with a files list; $model has none" >&2
+        exit 1
+      fi
+      local dir name sha url dest tmp
+      dir="/var/lib/llmd/models/llamacpp/$(echo "${model%%:*}" | tr '/:' '__')"
+      mkdir -p "$dir"
+      while IFS=$'\t' read -r name sha url; do
+        dest="$dir/$name"
+        if [[ -f "$dest" ]] && echo "$sha  $dest" | sha256sum -c - >/dev/null 2>&1; then
+          echo "present and verified: $name"
+          continue
+        fi
+        echo "downloading: $name"
+        tmp="$dest.part"
+        curl -fL --retry 3 -o "$tmp" "$url"
+        if ! echo "$sha  $tmp" | sha256sum -c - >/dev/null 2>&1; then
+          rm -f "$tmp"
+          echo "REFUSING to serve $model: $name does not match the catalog digest" >&2
+          exit 1
+        fi
+        mv "$tmp" "$dest"
+        echo "verified: $name"
+      done < <(echo "$entry" | jq -r '.files[] | [.name, .sha256, .url] | @tsv')
+      # the first non-projector file is the entry point (for sharded
+      # GGUFs the catalog lists the 00001-of shard first; llama.cpp
+      # finds the siblings next to it)
+      local model_file mmproj_file centx
+      model_file=$(echo "$entry" | jq -r '[.files[] | select(.mmproj? != true)][0].name')
+      mmproj_file=$(echo "$entry" | jq -r '[.files[] | select(.mmproj? == true)][0].name // empty')
+      centx=$(echo "$entry" | jq -r '.ctx_size? // empty')
+      {
+        echo "MODEL_FILE=$dir/$model_file"
+        [[ -n "$mmproj_file" ]] && echo "MMPROJ_FILE=$dir/$mmproj_file"
+        [[ -n "$centx" ]] && echo "CTX_SIZE=$centx"
+      } > /etc/llmd/llamacpp.env
+      # the unit is gated on the env file just written; reset-failed
+      # first so a deliberate switch is never blocked by start-limit
+      # accounting from an earlier misconfiguration
+      systemctl reset-failed llamacpp.service 2>/dev/null || true
+      systemctl enable llamacpp.service >/dev/null 2>&1 || true
+      systemctl restart llamacpp.service
+      ;;
   esac
   echo "$model" > /etc/llmd/model
   echo "now serving: $model"
@@ -296,7 +348,8 @@ cmd_pull() {
   check_catalog
   local model="$1"
   [[ "$ENGINE" == "ollama" ]] || {
-    echo "pull supports the ollama engine; vllm downloads at container start" >&2
+    echo "pull supports the ollama engine; vllm downloads at container start," >&2
+    echo "the llamacpp engine downloads and verifies at: sibilla model use" >&2
     exit 1
   }
   check_ram_floor "$model"
@@ -407,6 +460,26 @@ cmd_info() {
     s_kv "catalog:" "not a catalog entry" "$(s_warn)"
   fi
 
+  if [[ "$ENGINE" == "llamacpp" ]]; then
+    s_rule
+    # llama-server publishes the GGUF metadata on /v1/models
+    local meta
+    meta=$(curl -s -m 10 http://127.0.0.1:8095/v1/models 2>/dev/null \
+      | jq -r '.data[0].meta // empty' 2>/dev/null || true)
+    if [[ -z "$meta" || "$meta" == "null" ]]; then
+      s_kv "engine:" "no card (llamacpp engine not serving: sibilla model use ID)" "$(s_warn)"
+      return 0
+    fi
+    s_kv "params:"  "$(echo "$meta" | jq -r 'if .n_params then ((.n_params / 1e9 * 10 | floor) / 10 | tostring) + "B" else "-" end')"
+    s_kv "context:" "$(echo "$meta" | jq -r '.n_ctx_train // "-"') tokens (training limit)"
+    s_kv "vocab:"   "$(echo "$meta" | jq -r '.n_vocab // "-"')"
+    s_kv "size:"    "$(echo "$meta" | jq -r 'if .size then ((.size / 1e9 * 10 | floor) / 10 | tostring) + " GB on disk" else "-" end')"
+    local cctx
+    cctx=$(sed -n 's/^CTX_SIZE=//p' /etc/llmd/llamacpp.env 2>/dev/null | head -1)
+    s_kv "window:"  "${cctx:-8192 (appliance default)}"
+    return 0
+  fi
+
   if [[ "$ENGINE" == "vllm" ]]; then
     s_rule
     echo "engine vllm serves the model as published on Hugging Face;"
@@ -468,6 +541,12 @@ cmd_rm() {
       [[ -d "$dir" ]] || { echo "no local files for $model" >&2; exit 1; }
       rm -rf "$dir"
       ;;
+    llamacpp)
+      local dir
+      dir="/var/lib/llmd/models/llamacpp/$(echo "${model%%:*}" | tr '/:' '__')"
+      [[ -d "$dir" ]] || { echo "no local files for $model" >&2; exit 1; }
+      rm -rf "$dir"
+      ;;
   esac
   echo "removed: $model"
 }
@@ -482,6 +561,17 @@ cmd_prune() {
         [[ -z "$m" || "$m" == "$CURRENT" ]] && continue
         ollama rm "$m" && removed=$((removed + 1))
       done < <(ollama list 2>/dev/null | tail -n +2 | awk '{print $1}')
+      ;;
+    llamacpp)
+      local keepdir
+      keepdir=$(echo "${CURRENT%%:*}" | tr '/:' '__')
+      local d
+      for d in /var/lib/llmd/models/llamacpp/*; do
+        [[ -e "$d" ]] || continue
+        [[ "$(basename "$d")" == "$keepdir" ]] && continue
+        rm -rf "$d"
+        removed=$((removed + 1))
+      done
       ;;
     vllm)
       local keep="models--${CURRENT//\//--}"

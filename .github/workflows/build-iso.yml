@@ -69,6 +69,20 @@ jobs:
           jq -e '[.models[].digests? // {} | to_entries[] | .value
                   | select(test("^sha256:[0-9a-f]{64}$") | not)] | length == 0' \
             catalog/models.json >/dev/null || { echo "malformed digest in catalog"; exit 1; }
+          # llamacpp entries are served from explicit per-file pins:
+          # every file needs a name, a bare-hex sha256 and an https
+          # URL (sharded GGUFs and multimodal projectors are separate
+          # files, which is the point of the convention)
+          jq -e '[.models[] | select(.engines[]? == "llamacpp")
+                  | select((.files? // []) | length == 0)] | length == 0' \
+            catalog/models.json >/dev/null \
+            || { echo "a llamacpp entry has no files list"; exit 1; }
+          jq -e '[.models[] | select(.engines[]? == "llamacpp") | .files[]?
+                  | select(((.name? // "") == "")
+                           or ((.sha256? // "") | test("^[0-9a-f]{64}$") | not)
+                           or ((.url? // "") | startswith("https://") | not))] | length == 0' \
+            catalog/models.json >/dev/null \
+            || { echo "a llamacpp files entry is missing name, sha256 or https url"; exit 1; }
           # when the maintainer signature and the project key exist,
           # the catalog must verify
           if [ -f catalog/models.json.asc ] && [ -f apt/sibillaos-archive-key.asc ]; then
@@ -944,8 +958,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: gguf-cache
-          key: gguf-9acfc1e0-c159d151-3e243421-60ed5bc3-v1
+          key: gguf-9acfc1e0-c159d151-3e243421-60ed5bc3-48e0edcd-v1
           restore-keys: |
+            gguf-9acfc1e0-c159d151-3e243421-60ed5bc3-v1
             gguf-9acfc1e0-c159d151-3e243421-v1
       - name: Build debs and a local apt repo
         run: |
@@ -1323,6 +1338,72 @@ jobs:
             -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
             -d "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}], \"max_tokens\": 10}" || true)
           [ "$code" = "200" ] || { echo "chat broken after guard disable (got $code)"; RC=1; }
+          exit "$RC"
+      - name: The third engine serves (llamacpp)
+        run: |
+          RC=0
+          GRANITE="hf.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF"
+          GFILE="granite-3.1-3b-a800m-instruct-Q4_K_M.gguf"
+          GDIR="/var/lib/llmd/models/llamacpp/hf.co_bartowski_granite-3.1-3b-a800m-instruct-GGUF"
+          PREV_MODEL=$(sudo cat /etc/llmd/model)
+          # the model rides the artifact cache like the GGUFs; a
+          # pre-placed verified file makes use skip the download
+          mkdir -p gguf-cache
+          if [ -f gguf-cache/granite-q4.gguf ]; then
+            sudo mkdir -p "$GDIR"
+            sudo cp gguf-cache/granite-q4.gguf "$GDIR/$GFILE"
+          fi
+          # engine switch, the file the whole machine keys off
+          echo llamacpp | sudo tee /etc/llmd/engine
+          sudo sibilla model use "$GRANITE" | tee use.out
+          grep -q "verified: $GFILE" use.out \
+            || { echo "use did not verify the model file against the catalog"; RC=1; }
+          sudo cp "$GDIR/$GFILE" gguf-cache/granite-q4.gguf
+          sudo chown "$USER" gguf-cache/granite-q4.gguf
+          # the gateway follows the engine file at render time
+          sudo /usr/lib/llmd/llmd-gateway-render
+          sudo systemctl reload-or-restart caddy
+          # llama-server loads the model before answering /health
+          ok=""
+          for _ in $(seq 1 60); do
+            curl -s -m 5 http://127.0.0.1:8095/health 2>/dev/null | grep -q '"ok"' && { ok=1; break; }
+            sleep 2
+          done
+          [ -n "$ok" ] || { echo "llamacpp engine never became healthy"
+                            sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
+          KEY=$(sudo cat /etc/llmd/apikey)
+          # unauthenticated requests must die at the gateway, same as
+          # on every other engine
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 \
+            -X POST http://127.0.0.1:8080/v1/chat/completions \
+            -H "Content-Type: application/json" -d '{}' || true)
+          [ "$code" = "401" ] || { echo "unauthenticated chat request got $code"; RC=1; }
+          # a real chat completion through gateway auth, llama.cpp
+          # behind it: the OpenAI surface must hold across engines
+          OUT=$(curl -s -m 180 -X POST http://127.0.0.1:8080/v1/chat/completions \
+            -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -d '{"model":"granite","messages":[{"role":"user","content":"Reply with exactly: pong"}],"max_tokens":20}' || true)
+          echo "chat: $OUT"
+          echo "$OUT" | jq -e '.choices[0].message.content | length > 0' >/dev/null \
+            || { echo "no completion content through the llamacpp engine"
+                 sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
+          # the model card comes from llama-server's /v1/models metadata
+          sudo sibilla model info | tee info.out
+          grep -q "params:" info.out || { echo "model info has no params line on llamacpp"; RC=1; }
+          sudo sibilla mem | tee mem.out
+          grep -q "llamacpp serves" mem.out || { echo "sibilla mem does not report the llamacpp engine"; RC=1; }
+          # switch back: the rest of the job runs on the ollama engine
+          sudo systemctl stop llamacpp.service
+          sudo rm -f /etc/llmd/llamacpp.env
+          echo ollama | sudo tee /etc/llmd/engine
+          echo "$PREV_MODEL" | sudo tee /etc/llmd/model
+          sudo /usr/lib/llmd/llmd-gateway-render
+          sudo systemctl reload-or-restart caddy
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 120 \
+            -X POST http://127.0.0.1:8080/v1/chat/completions \
+            -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -d "{\"model\":\"$PREV_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":5}" || true)
+          [ "$code" = "200" ] || { echo "ollama engine did not come back after the switch (got $code)"; RC=1; }
           exit "$RC"
       - name: OIDC login flow through the gateway (dex as the IdP)
         run: |

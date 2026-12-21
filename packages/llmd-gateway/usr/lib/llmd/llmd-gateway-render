@@ -37,8 +37,9 @@ oidc=$(cat "$OIDC_FILE" 2>/dev/null || echo off)
 
 engine=$(cat "$ENGINE_FILE" 2>/dev/null || echo ollama)
 case "$engine" in
-  vllm) upstream="127.0.0.1:8000" ;;
-  *)    upstream="127.0.0.1:11434" ;;
+  vllm)     upstream="127.0.0.1:8000" ;;
+  llamacpp) upstream="127.0.0.1:8095" ;;
+  *)        upstream="127.0.0.1:11434" ;;
 esac
 
 # Global options block (a Caddyfile allows exactly one, so email and
