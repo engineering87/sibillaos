@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
   <!-- SibillaOS wallpaper: "quiet corner". Near-black emerald field,
-       the oracle eye small in the lower right with its rune orbit.
-       Identity without intrusion: desktops live on top of this. -->
+       the Iris mark small in the lower right with the Eco arcs
+       fading out of the corner. Identity without intrusion:
+       desktops live on top of this. -->
   <defs>
     <radialGradient id="vign" cx="0.82" cy="0.78" r="0.9">
       <stop offset="0" stop-color="#0a1f14"/>
@@ -9,15 +10,11 @@
       <stop offset="1" stop-color="#030704"/>
     </radialGradient>
   </defs>
-
   <rect width="3840" height="2160" fill="url(#vign)"/>
-
-  <g transform="translate(3156,1698)">
-    <circle r="258" fill="none" stroke="#2e9e63" stroke-opacity="0.22" stroke-width="3" stroke-dasharray="6 24"/>
-    <path d="M -198 0 Q 0 -144 198 0 Q 0 144 -198 0 Z" fill="#04120a" stroke="#3ddc84" stroke-opacity="0.75" stroke-width="5.4"/>
-    <circle r="72" fill="#0a1f14" stroke="#3ddc84" stroke-opacity="0.8" stroke-width="4.2"/>
-    <ellipse rx="16.5" ry="60" fill="#020805"/>
-    <path d="M 0 -312 l 15 24 -15 24 -15 -24 Z" fill="#2e9e63" opacity="0.4"/>
-    <path d="M 0 264 l 15 24 -15 24 -15 -24 Z" fill="#2e9e63" opacity="0.4"/>
+  <g fill="none" stroke="#2e9e63" transform="translate(3890,2210)"><circle r="560" stroke-width="3" opacity="0.1"/><circle r="780" stroke-width="3" opacity="0.07"/><circle r="1000" stroke-width="3" opacity="0.045"/><circle r="1220" stroke-width="3" opacity="0.025"/></g>
+  <g transform="translate(3156,1698)" opacity="0.8">
+    <circle r="200" fill="#04120a" stroke="#3ddc84" stroke-width="17.2"/>
+    <circle r="129.6" fill="none" stroke="#2e9e63" stroke-width="7.8"/>
+    <path d="M 0,-103.2 C 43.8,-51.6 43.8,51.6 0,103.2 C -43.8,51.6 -43.8,-51.6 0,-103.2 Z" fill="#3ddc84"/>
   </g>
 </svg>
