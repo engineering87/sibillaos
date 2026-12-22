@@ -38,6 +38,7 @@ fi
 
 # 1. Stop the SibillaOS services (the containers are gated units)
 systemctl stop vllm.service webui.service 2>/dev/null || true
+systemctl disable --now llamacpp.service 2>/dev/null || true
 systemctl disable --now llmd-mcp.service 2>/dev/null || true
 systemctl disable --now llmd-speech.service 2>/dev/null || true
 systemctl disable --now llmd-rerank.service 2>/dev/null || true
@@ -89,5 +90,5 @@ echo "podman, ...) can be cleared with: sudo apt-get autoremove --purge"
 # 5. Purge the packages LAST: this very script belongs to llmd-hw and
 # bash keeps reading it from the open file descriptor after unlink
 exec apt-get purge -y \
-  llmd llmd-hw llmd-engine-ollama llmd-engine-vllm \
+  llmd llmd-hw llmd-engine-ollama llmd-engine-vllm llmd-engine-llamacpp llmd-llamacpp \
   llmd-gateway llmd-firstboot llmd-webui llmd-mcp llmd-speech llmd-rerank llmd-guard llmd-oidc llmd-llmfit
