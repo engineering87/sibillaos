@@ -17,6 +17,6 @@
     <path d="M 0,-66.0 C 28.0,-33.0 28.0,33.0 0,66.0 C -28.0,33.0 -28.0,-33.0 0,-66.0 Z" fill="#3ddc84"/>
   </g>
     <text x="565" y="255" fill="#eaf7ee" font-size="124" font-weight="700" letter-spacing="1">Sibilla<tspan fill="#3ddc84">OS</tspan></text>
-    <text x="570" y="330" fill="#3ddc84" font-size="40" letter-spacing="12">THE ORACLE ON YOUR HARDWARE</text>
+    <text x="574" y="318" fill="#2e9e63" font-size="26" letter-spacing="6">THE ORACLE ON YOUR HARDWARE</text>
   </g>
 </svg>

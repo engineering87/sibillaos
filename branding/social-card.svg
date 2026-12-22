@@ -11,7 +11,7 @@
     <path d="M 0,-60.9 C 25.8,-30.4 25.8,30.4 0,60.9 C -25.8,30.4 -25.8,-30.4 0,-60.9 Z" fill="#3ddc84"/>
   </g>
   <text x="430" y="310" fill="#eaf7ee" font-size="104" font-weight="700" letter-spacing="1">Sibilla<tspan fill="#3ddc84">OS</tspan></text>
-  <text x="434" y="376" fill="#3ddc84" font-size="29" letter-spacing="6">THE ORACLE ON YOUR HARDWARE</text>
+  <text x="436" y="368" fill="#2e9e63" font-size="22" letter-spacing="4">THE ORACLE ON YOUR HARDWARE</text>
   <text x="434" y="440" fill="#7fbf9a" font-size="26" letter-spacing="2">Install Linux, get a working LLM API.</text>
   <text x="434" y="478" fill="#7fbf9a" font-size="26" letter-spacing="2">Nothing leaves the machine.</text>
   <text x="120" y="560" fill="#2e9e63" font-size="24" letter-spacing="2">github.com/engineering87/sibillaos</text>

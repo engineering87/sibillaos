@@ -7,5 +7,5 @@
     <path d="M 0,-77.4 C 32.9,-38.7 32.9,38.7 0,77.4 C -32.9,38.7 -32.9,-38.7 0,-77.4 Z" fill="#3ddc84"/>
   </g>
   <text x="960" y="740" fill="#eaf7ee" font-size="96" font-weight="700" letter-spacing="1" text-anchor="middle">SibillaOS</text>
-  <text x="960" y="806" fill="#3ddc84" font-size="30" letter-spacing="10" text-anchor="middle">THE ORACLE ON YOUR HARDWARE</text>
+  <text x="960" y="796" fill="#2e9e63" font-size="22" letter-spacing="6" text-anchor="middle">THE ORACLE ON YOUR HARDWARE</text>
 </svg>
