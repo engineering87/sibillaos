@@ -114,14 +114,42 @@ model visibly fails at it, and the wait is acceptable. `sibilla model
 list` shows what your machine can hold, with the RAM each large entry
 needs; switching back is one `sibilla model use` away.
 
+## The llama.cpp engine and the multimodal flagship
+
+Since 0.12 the large tier has a second engine. The ollama entries
+above stay as they are; what the llama.cpp engine adds is the class
+of model the other path cannot serve at all. Its first entry is
+Qwen4-35B-A3B (Apache-2.0, MoE with 3B active parameters,
+image-text-to-text): the stable ollama predates its architecture,
+and the hf.co pull path delivers neither sharded GGUFs nor the
+separate multimodal projector - so on this engine, and only on this
+engine, the vision input actually works, because the projector file
+is named in the catalog and handed to the server explicitly.
+
+Serving it is the same two commands as everywhere else:
+
+    sudo sibilla setup --engine llamacpp
+    sudo sibilla model use hf.co/unsloth/Qwen4-35B-A3B-GGUF
+
+The quantization is unsloth's UD-Q4_K_M, about 36 GB on disk across
+two shards plus the projector, each file verified against its pinned
+sha256 before the server starts; the RAM floor refuses the switch on
+a machine that cannot hold it, as always with no override. The MoE
+geometry is what makes a 35B model honest on CPU-heavy boxes: 3B
+active parameters per token decode at small-model speed, and
+`sibilla bench` tells you what your hardware really does with it.
+
 ## Supply chain, same rules
 
-Large-tier entries come from the ollama.com registry rather than
-Hugging Face - the only source exception in the catalog, made because
-large models ship as sharded GGUF that the hf.co pull path does not
-support. Verification does not change: the registry manifests carry
-sha256 layer digests, recorded in the signed catalog and checked after
-every pull, and a mismatched artifact is refused exactly like any
-other model. Air-gapped delivery through `sibilla model import` works
+Large-tier ollama entries come from the ollama.com registry rather
+than Hugging Face, made because large models ship as sharded GGUF
+that the hf.co pull path does not support. Verification does not
+change: the registry manifests carry sha256 layer digests, recorded
+in the signed catalog and checked after every pull, and a mismatched
+artifact is refused exactly like any other model. llama.cpp engine
+entries take the third route: every file - shards and projector -
+is listed in the signed catalog with its own pinned URL and sha256,
+downloaded and verified fail-closed by `sibilla model use`.
+Air-gapped delivery through `sibilla model import` works
 for large models too, RAM floor included - only the download size
 makes the USB stick less convenient.
