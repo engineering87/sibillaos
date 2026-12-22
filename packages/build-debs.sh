@@ -210,7 +210,12 @@ build_llmd_speech
 # here at pin time from GitHub's per-asset sha256 digests, fail closed
 # on any mismatch). b13368 is the build the upstream v1.2.0 release
 # points at. Only llama-server and its shared libraries ship. The
-# binary lived inside llmd-rerank until 0.12, hence Replaces/Breaks.
+# binary lived inside llmd-rerank until 0.12, hence Replaces/Breaks:
+# the cutoff is the build's own version, never a literal, because
+# every rerank built BEFORE this build carries the files and every
+# rerank built WITH it does not - a literal 0.12 once broke the
+# upgrade-test, whose branch debs are versioned RELEASED+ci1 and so
+# sat below the literal together with the rerank built next to them.
 LLAMACPP_TAG="b13368"
 LLAMACPP_SHA256_AMD64="20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83"
 LLAMACPP_SHA256_ARM64="d8d87879ea308f4f3e6bfcd2ed2b913e39da20d1da890958607be6aa51494580"
@@ -247,8 +252,8 @@ Version: $VERSION
 Section: admin
 Priority: optional
 Architecture: $DEB_ARCH
-Replaces: llmd-rerank (<< 0.12)
-Breaks: llmd-rerank (<< 0.12)
+Replaces: llmd-rerank (<< $VERSION)
+Breaks: llmd-rerank (<< $VERSION)
 Maintainer: SibillaOS contributors
 Description: Pinned llama.cpp server binary (llama.cpp $LLAMACPP_TAG, shared carrier)
 EOF
