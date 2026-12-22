@@ -56,6 +56,38 @@ When the gate fires:
 Exceptions are re-reviewed at every release: release notes must not
 ship with an expired review-by date in `.trivyignore`.
 
+## The monthly catalog watch
+
+The signed catalog records, for every model, the exact artifact a
+maintainer reviewed: per-quant sha256 digests for the hf.co pull
+path, registry manifest digests for the large tier, per-file pins
+for the llama.cpp engine. Those records are promises, and promises
+rot silently: an upstream repository can re-upload a file under the
+same name, gate itself, change its license tag, or disappear.
+
+The catalog-freshness workflow checks every promise against its
+source once a month (and on demand via workflow_dispatch): Hugging
+Face LFS oids against the digests maps and the files[] pins,
+ollama.com manifests against registry digests, repository
+availability, gating and license tags for every HF-backed entry. It
+is read-only by construction. It never edits the catalog, never
+re-pins, and never signs: a signature produced by a scheduled job
+would certify that a cron ran, not that a human reviewed an
+artifact, and following upstream re-uploads automatically is exactly
+the attack the pins exist to refuse.
+
+On a clean run the workflow is silently green. On drift it goes red
+and opens (or updates) a single issue labeled `catalog-drift` with
+the full report: which entry, which file, recorded hash versus what
+upstream serves today. Machines in the field need no urgency from
+this - `sibilla model use` already refuses a mismatched artifact -
+so the issue is a review queue, not an incident. For each line the
+maintainer decides: re-pin after reviewing why upstream changed
+(tools/update-digests.sh for digest maps, a jq edit for files[]
+pins, then the usual signing round with the project key), or remove
+the entry. The same tool runs locally as `bash
+tools/catalog-freshness.sh` from any checkout.
+
 ## Source availability
 
 SibillaOS images redistribute unmodified Ubuntu packages: their exact
