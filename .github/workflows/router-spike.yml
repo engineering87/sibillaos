@@ -1,0 +1,127 @@
+name: llama.cpp router spike
+
+# The coexistence half of the engine decision (ADR v0.22): since
+# v1.2.0 llama-server has a native router mode - one process, child
+# instances per model, LRU under --models-max and memory margin,
+# load on request - that competes with the external llama-swap
+# design recorded in the v0.13 changelog. This spike answers the
+# contract questions on CI hardware: does --models-dir accept our
+# stage-1 store layout as is, does routing by the "model" body field
+# work through the OpenAI surface, does the LRU actually evict under
+# --models-max 1, and does /models/unload?wait=1 free the slot
+# synchronously. Dispatch-only: it downloads ~2.5 GB of models.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  router:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the pinned llama.cpp server (single source of truth)
+        run: |
+          TAG=$(grep -oP 'LLAMACPP_TAG="\K[^"]+' packages/build-debs.sh)
+          WANT=$(grep -oP 'LLAMACPP_SHA256_AMD64="\K[^"]+' packages/build-debs.sh)
+          echo "pin: $TAG ($WANT)"
+          asset="llama-$TAG-bin-ubuntu-x64.tar.gz"
+          curl -fL --retry 3 -o "$asset" \
+            "https://github.com/ggml-org/llama.cpp/releases/download/$TAG/$asset"
+          echo "$WANT  $asset" | sha256sum -c -
+          mkdir -p llamacpp && tar -xzf "$asset" -C llamacpp
+          SRV=$(find llamacpp -name llama-server -type f | head -1)
+          [ -n "$SRV" ] || { echo "no llama-server in the tarball"; exit 1; }
+          echo "SRV=$SRV" >> "$GITHUB_ENV"
+          LIBS=$(find llamacpp -type f -name '*.so*' -exec dirname {} \; | sort -u | paste -sd: -)
+          echo "LD_LIBRARY_PATH=$LIBS" >> "$GITHUB_ENV"
+      - name: Fetch two verified models into the stage-1 store layout
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          # the layout under test IS the layout sibilla model use
+          # writes: one subdirectory per model, shards and mmproj-*
+          # side by side. If the router reads it as is, coexistence
+          # costs the store nothing.
+          AUTH=()
+          [ -n "${HF_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer $HF_TOKEN")
+          mkdir -p store/granite-3b-a800m store/qwen3-0.6b
+          WANT_G="48e0edcd578fd4462f26127f04c651d0e650741110185297741089aea01a82b3"
+          curl -fL --retry 3 "${AUTH[@]}" -o store/granite-3b-a800m/granite-3.1-3b-a800m-instruct-Q4_K_M.gguf \
+            "https://huggingface.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF/resolve/main/granite-3.1-3b-a800m-instruct-Q4_K_M.gguf"
+          echo "$WANT_G  store/granite-3b-a800m/granite-3.1-3b-a800m-instruct-Q4_K_M.gguf" | sha256sum -c -
+          # the 0.6B the whole CI already trusts (same digest as the catalog)
+          WANT_Q="9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14"
+          curl -fL --retry 3 "${AUTH[@]}" -o store/qwen3-0.6b/Qwen_Qwen3-0.6B-Q4_K_M.gguf \
+            "https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen_Qwen3-0.6B-Q4_K_M.gguf"
+          echo "$WANT_Q  store/qwen3-0.6b/Qwen_Qwen3-0.6B-Q4_K_M.gguf" | sha256sum -c -
+      - name: The router contract, point by point
+        run: |
+          RC=0
+          # --models-max 1 on purpose: eviction must be observable
+          "$SRV" --host 127.0.0.1 --port 9090 \
+            --models-dir store --models-max 1 --jinja -c 4096 \
+            >router.log 2>&1 &
+          RPID=$!
+          for _ in $(seq 1 30); do
+            curl -s -m 2 http://127.0.0.1:9090/models >/dev/null 2>&1 && break
+            sleep 2
+          done
+
+          # 1. the store layout is listed as is, nothing loaded yet
+          curl -s http://127.0.0.1:9090/models | tee models0.json
+          jq -e '.data | length == 2' models0.json >/dev/null \
+            || { echo "router did not list both store models"; RC=1; }
+          A=$(jq -r '.data[].id' models0.json | grep -i granite | head -1)
+          B=$(jq -r '.data[].id' models0.json | grep -i qwen | head -1)
+          echo "ids: A=$A B=$B"
+          [ -n "$A" ] && [ -n "$B" ] || { echo "could not resolve model ids"; tail -40 router.log; exit 1; }
+
+          chat() { # chat <model-id> <outfile>
+            curl -s -m 600 http://127.0.0.1:9090/v1/chat/completions \
+              -H "Content-Type: application/json" \
+              -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with one short sentence: hello!\"}],\"max_tokens\":60}" \
+              > "$2"
+            jq -e '.choices[0].message.content | length > 0' "$2" >/dev/null
+          }
+
+          # 2. load on request: the first chat loads A
+          chat "$A" chatA.json || { echo "chat on A failed"; tail -40 router.log; RC=1; }
+          # 3. routing by body field: B loads, and under --models-max 1
+          #    the LRU must evict A
+          chat "$B" chatB.json || { echo "chat on B failed"; tail -40 router.log; RC=1; }
+          curl -s http://127.0.0.1:9090/models | tee models1.json
+          jq -e --arg a "$A" \
+            '.data[] | select(.id == $a) | .status.value != "loaded"' models1.json >/dev/null \
+            || { echo "A still loaded: LRU did not evict under models-max 1"; RC=1; }
+          jq -e --arg b "$B" \
+            '.data[] | select(.id == $b) | .status.value == "loaded"' models1.json >/dev/null \
+            || { echo "B not loaded after serving"; RC=1; }
+
+          # 4. synchronous unload frees the slot for an immediate load
+          curl -s -X POST "http://127.0.0.1:9090/models/unload?wait=1" \
+            -H "Content-Type: application/json" -d "{\"model\":\"$B\"}" | tee unload.json
+          jq -e '.success == true' unload.json >/dev/null || { echo "unload refused"; RC=1; }
+          chat "$A" chatA2.json || { echo "chat on A after unload failed"; RC=1; }
+
+          # 5. an unknown model is an error, not a fallback
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 30 \
+            http://127.0.0.1:9090/v1/chat/completions \
+            -H "Content-Type: application/json" \
+            -d '{"model":"no-such-model","messages":[{"role":"user","content":"x"}]}')
+          case "$code" in 4*) : ;; *) echo "unknown model answered $code"; RC=1 ;; esac
+
+          kill "$RPID" 2>/dev/null || true
+          {
+            echo "## llama.cpp router spike"
+            echo "- store layout accepted as is (subdir per model): $(jq -r '.data | length' models0.json) models listed"
+            echo "- routing by body model field: $([ -s chatA.json ] && [ -s chatB.json ] && echo PASS || echo FAIL)"
+            echo "- LRU eviction under --models-max 1: $(jq -r --arg a "$A" '.data[] | select(.id == $a) | .status.value' models1.json)"
+            echo "- /models/unload?wait=1 then immediate reload: $([ -s chatA2.json ] && echo PASS || echo FAIL)"
+            echo "- unknown model: HTTP $code"
+            echo "- verdict feeds ADR v0.22 (native router vs llama-swap)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$RC"

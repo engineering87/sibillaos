@@ -268,6 +268,17 @@ jobs:
           printf '#!/bin/sh\nexit 0\n' > "$STUB/lspci"; chmod +x "$STUB/lspci"
           PATH="$STUB:$PATH" bash $DETECT --json > /tmp/detect.out
           expect '"vendor":"none"' "no gpu"; expect '"engine":"ollama"' "cpu engine"
+          # unified-memory candidate: AMD APU + 128 GB system RAM ->
+          # recognized and reported, engine choice unchanged (ADR v0.22)
+          printf 'MemTotal: 134217728 kB\n' > "$RUNNER_TEMP/meminfo-big"
+          printf '#!/bin/sh\necho "03:00.0 VGA compatible controller: AMD Radeon Graphics (Strix Halo)"\n' > "$STUB/lspci"
+          PATH="$STUB:$PATH" LLMD_MEMINFO="$RUNNER_TEMP/meminfo-big" bash $DETECT --json > /tmp/detect.out
+          expect '"unified_memory_candidate":true' "unified recognized"
+          expect '"engine":"ollama"' "unified engine unchanged"
+          # datacenter NVIDIA with big RAM is NOT unified: vllm territory
+          printf '#!/bin/sh\necho 81920\n' > "$STUB/nvidia-smi"; chmod +x "$STUB/nvidia-smi"
+          PATH="$STUB:$PATH" LLMD_MEMINFO="$RUNNER_TEMP/meminfo-big" bash $DETECT --json > /tmp/detect.out
+          expect '"unified_memory_candidate":false' "datacenter not unified"
           echo "hardware detection matrix OK"
       - name: Validate Quadlet units
         # dry-run the podman systemd generator against our .container
