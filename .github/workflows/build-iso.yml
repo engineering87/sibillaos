@@ -1716,31 +1716,46 @@ jobs:
           KEY=$(sudo cat /etc/llmd/apikey)
           grep -q "$KEY" demo.cast && { echo "demo recording leaked the api key"; exit 1; } || true
           # quiet-corner terminal profile so the rendered demo wears
-          # the brand palette instead of asciinema's default
+          # the brand palette instead of asciinema's default. The
+          # parser (term-schemes) takes the LAST dot-separated segment
+          # of each key and never strips a leading "*", so the
+          # xresources glob form silently parses to nothing - and it
+          # requires colorBD and cursorColor. The original profile had
+          # both mistakes, which is why no tag ever shipped a demo.svg
+          # while the soft-fail below said "the cast still ships".
           cat > /tmp/sibilla.xrdb <<'XRDB'
-          *background: #0c1611
-          *foreground: #cfe8d8
-          *color0:  #081b11
-          *color1:  #e06c60
-          *color2:  #3ddc84
-          *color3:  #f5c542
-          *color4:  #2e9e63
-          *color5:  #7fbf9a
-          *color6:  #a8e063
-          *color7:  #eaf7ee
-          *color8:  #14402a
-          *color9:  #e06c60
-          *color10: #3ddc84
-          *color11: #f5c542
-          *color12: #2e9e63
-          *color13: #7fbf9a
-          *color14: #a8e063
-          *color15: #eaf7ee
+          background: #0c1611
+          foreground: #cfe8d8
+          colorBD: #eaf7ee
+          cursorColor: #3ddc84
+          color0: #081b11
+          color1: #e06c60
+          color2: #3ddc84
+          color3: #f5c542
+          color4: #2e9e63
+          color5: #7fbf9a
+          color6: #a8e063
+          color7: #eaf7ee
+          color8: #14402a
+          color9: #e06c60
+          color10: #3ddc84
+          color11: #f5c542
+          color12: #2e9e63
+          color13: #7fbf9a
+          color14: #a8e063
+          color15: #eaf7ee
           XRDB
-          (sudo npm install -g svg-term-cli >/dev/null 2>&1 \
-            && svg-term --in demo.cast --out demo.svg --window --no-cursor \
-                 --term xresources --profile /tmp/sibilla.xrdb) \
-            || echo "svg render unavailable; the cast still ships"
+          # pinned like everything else, installed locally (no sudo -g
+          # into the runner's node tree), and a failed render fails
+          # the job: a silent fallback is how the broken profile hid
+          # for four release cycles
+          mkdir -p /tmp/svgterm
+          (cd /tmp/svgterm && npm install --no-fund --no-audit svg-term-cli@2.1.1 >/dev/null)
+          /tmp/svgterm/node_modules/.bin/svg-term \
+            --in demo.cast --out demo.svg --window --no-cursor \
+            --term xresources --profile /tmp/sibilla.xrdb
+          test -s demo.svg || { echo "svg render produced no file"; exit 1; }
+          grep -q "0c1611" demo.svg || { echo "svg render lost the brand palette"; exit 1; }
       - name: Upload the demo recording
         uses: actions/upload-artifact@v4
         with:
