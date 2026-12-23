@@ -12,8 +12,6 @@ name: llama.cpp router spike
 # synchronously. Dispatch-only: it downloads ~2.5 GB of models.
 
 on:
-  push:
-    paths: [".github/workflows/router-spike.yml"]
   workflow_dispatch:
 
 permissions:
@@ -85,9 +83,11 @@ jobs:
           chat() { # chat <model-id> <outfile>
             curl -s -m 600 http://127.0.0.1:9090/v1/chat/completions \
               -H "Content-Type: application/json" \
-              -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with one short sentence: hello!\"}],\"max_tokens\":60}" \
+              -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with one short sentence: hello!\"}],\"max_tokens\":120}" \
               > "$2"
-            jq -e '.choices[0].message.content | length > 0' "$2" >/dev/null
+            # Qwen3 thinks: a capped answer may be all reasoning_content
+            # with an empty content (the v0.6 CI lesson, same policy)
+            jq -e '(.choices[0].message.content // "") + (.choices[0].message.reasoning_content // "") | length > 0' "$2" >/dev/null
           }
 
           # 2. load on request: the first chat loads A
