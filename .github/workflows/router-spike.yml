@@ -86,8 +86,10 @@ jobs:
               -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with one short sentence: hello!\"}],\"max_tokens\":120}" \
               > "$2"
             # Qwen3 thinks: a capped answer may be all reasoning_content
-            # with an empty content (the v0.6 CI lesson, same policy)
-            jq -e '(.choices[0].message.content // "") + (.choices[0].message.reasoning_content // "") | length > 0' "$2" >/dev/null
+            # with an empty content (the v0.6 CI lesson, same policy).
+            # On failure the body prints: no more guessing from logs.
+            jq -e '(.choices[0].message.content // "") + (.choices[0].message.reasoning_content // "") | length > 0' "$2" >/dev/null \
+              || { echo "--- $2:"; cat "$2"; echo; return 1; }
           }
 
           # 2. load on request: the first chat loads A
