@@ -12,6 +12,8 @@ name: llama.cpp router spike
 # synchronously. Dispatch-only: it downloads ~2.5 GB of models.
 
 on:
+  push:
+    paths: [".github/workflows/router-spike.yml"]
   workflow_dispatch:
 
 permissions:
