@@ -85,6 +85,11 @@ reload, at the stated cost of the RAM staying taken while quiet.
 quantizes the KV cache to q8_0 and enables flash attention with it:
 half the context memory for a negligible quality cost, reverted with
 'default' if generation misbehaves on specific hardware.
+.B parallel N|default
+shows or sets how many requests the ollama engine serves at once
+(OLLAMA_NUM_PARALLEL). The KV cache costs context times parallel, so
+the price of concurrency is stated up front; 'default' returns the
+decision to the engine, which sizes it from free memory.
 .B info
 prints the model's card: parameters, quantization level, training
 context length and embedding width read from the engine's own

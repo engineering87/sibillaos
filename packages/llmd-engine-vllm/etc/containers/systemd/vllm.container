@@ -24,8 +24,13 @@ Volume=/var/lib/llmd/models/hf:/root/.cache/huggingface:Z
 EnvironmentFile=-/etc/llmd/vllm.env
 # the workload never needs to gain privileges at runtime
 PodmanArgs=--security-opt=no-new-privileges
-# The model selected at install time is passed as an argument
-Exec=--model ${LLMD_MODEL} --host 0.0.0.0 --port 8000
+# The model selected at install time is passed as an argument.
+# Prefix caching is explicit rather than assumed: the v0.32 docs
+# present enable_prefix_caching as something you set, and an
+# appliance should not depend on a default that can drift. Repeated
+# long prefixes (RAG over the same document, multi-turn chats) skip
+# their prefill; it never slows the rest down (upstream's own words).
+Exec=--model ${LLMD_MODEL} --host 0.0.0.0 --port 8000 --enable-prefix-caching
 
 [Service]
 Restart=on-failure

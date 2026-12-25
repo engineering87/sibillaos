@@ -33,7 +33,7 @@ while IFS= read -r entry; do
   id=$(echo "$entry" | jq -r '.id')
   dir="$STORE/$(echo "${id%%:*}" | tr '/:' '__')"
   [[ -d "$dir" ]] || continue
-  main=$(echo "$entry" | jq -r '[.files[] | select(.mmproj? != true)][0].name')
+  main=$(echo "$entry" | jq -r '[.files[] | select(.mmproj? != true) | select(.draft? == null)][0].name')
   [[ -f "$dir/$main" ]] || continue
   {
     echo "[$id]"
@@ -44,6 +44,17 @@ while IFS= read -r entry; do
     fi
     centx=$(echo "$entry" | jq -r '.ctx_size? // empty')
     [[ -n "$centx" ]] && echo "ctx-size = $centx"
+    # speculative decoding: a catalog entry may pin a draft head
+    # (files[] item with "draft": "<kind>", kind being the llama.cpp
+    # spec-type suffix: mtp, dflash, dflash2, eagle3). The plumbing
+    # is here; entries gain draft files only after the gain survives
+    # a bench on real hardware (ADR v0.24).
+    draft=$(echo "$entry" | jq -r '[.files[] | select(.draft? != null)][0].name // empty')
+    if [[ -n "$draft" && -f "$dir/$draft" ]]; then
+      kind=$(echo "$entry" | jq -r '[.files[] | select(.draft? != null)][0].draft')
+      echo "spec-draft-model = $dir/$draft"
+      echo "spec-type = draft-$kind"
+    fi
     echo
   } >> "$tmp"
   count=$((count + 1))

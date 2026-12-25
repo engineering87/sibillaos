@@ -1078,6 +1078,17 @@ jobs:
           if sudo systemctl show ollama.service -p Environment | grep -q "OLLAMA_CONTEXT_LENGTH=4096"; then
             echo "context default did not remove the override"; RC=1
           fi
+          # parallel: the override must land, inference must survive
+          # it, and default must remove it
+          sudo sibilla model parallel 2
+          sudo systemctl show ollama.service -p Environment | grep -q "OLLAMA_NUM_PARALLEL=2" \
+            || { echo "parallel 2 did not land"; RC=1; }
+          sudo sibilla model parallel | grep -q "parallel: 2" \
+            || { echo "parallel does not report its own override"; RC=1; }
+          sudo sibilla model parallel default
+          if sudo systemctl show ollama.service -p Environment | grep -q "OLLAMA_NUM_PARALLEL"; then
+            echo "parallel default did not remove the override"; RC=1
+          fi
           # warm: the keep-alive override must land and go away
           sudo sibilla model warm on
           sudo systemctl show ollama.service -p Environment | grep -q "OLLAMA_KEEP_ALIVE=-1" \

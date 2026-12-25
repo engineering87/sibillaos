@@ -30,6 +30,11 @@ usage: sibilla-model COMMAND
                  quantize the KV cache to q8_0 (flash attention
                  enabled with it): half the context memory for a
                  negligible quality cost. 'default' reverts to f16
+  parallel [N]   show or set how many requests the engine serves at
+                 once (ollama engine). The KV cache costs context x
+                 parallel, so the price of concurrency is stated
+                 rather than discovered. 'default' lets the engine
+                 size it from free memory
   context [N]    show or set the context window (ollama engine).
                  Left ungoverned, the engine sizes its KV cache from
                  visible memory, which on unified-memory machines
@@ -63,6 +68,7 @@ restart_engine() {
 
 WARM_DROPIN=/etc/systemd/system/ollama.service.d/zz-warm.conf
 CACHE_DROPIN=/etc/systemd/system/ollama.service.d/zz-cache.conf
+PARALLEL_DROPIN=/etc/systemd/system/ollama.service.d/zz-parallel.conf
 
 cmd_warm() {
   local want="${1:-}"
@@ -123,6 +129,40 @@ cmd_cache() {
       echo "cache back to f16 (flash attention back to the engine default)"
       ;;
     *) echo "usage: sibilla model cache q8|default" >&2; exit 1 ;;
+  esac
+}
+
+cmd_parallel() {
+  local want="${1:-}"
+  if [[ -z "$want" ]]; then
+    local v
+    v=$(sed -n 's/^Environment=OLLAMA_NUM_PARALLEL=//p' "$PARALLEL_DROPIN" 2>/dev/null | head -1)
+    if [[ -n "$v" ]]; then echo "parallel: $v (override: sibilla model parallel)"; else echo "parallel: engine default (sized from free memory)"; fi
+    return 0
+  fi
+  need_root
+  [[ "$ENGINE" == "ollama" ]] || { echo "parallelism is governed on the ollama engine" >&2; exit 1; }
+  case "$want" in
+    default)
+      rm -f "$PARALLEL_DROPIN"
+      restart_engine
+      echo "parallel back to the engine default"
+      ;;
+    *)
+      [[ "$want" =~ ^[0-9]+$ && "$want" -ge 1 && "$want" -le 64 ]] \
+        || { echo "usage: sibilla model parallel N|default (N between 1 and 64)" >&2; exit 1; }
+      mkdir -p "$(dirname "$PARALLEL_DROPIN")"
+      {
+        echo "# SibillaOS: request parallelism (sibilla model parallel)."
+        echo "# The KV cache costs context x parallel: raising this"
+        echo "# multiplies the context memory by the same factor."
+        echo "[Service]"
+        echo "Environment=OLLAMA_NUM_PARALLEL=$want"
+      } > "$PARALLEL_DROPIN"
+      restart_engine
+      echo "parallel: $want concurrent requests - the KV cache now costs"
+      echo "context x $want; revert with: sibilla model parallel default"
+      ;;
   esac
 }
 
@@ -623,5 +663,6 @@ case "${1:-}" in
   context) shift; cmd_context "${1:-}" ;;
   warm)    shift; cmd_warm "${1:-}" ;;
   cache)   shift; cmd_cache "${1:-}" ;;
+  parallel) shift; cmd_parallel "${1:-}" ;;
   *)      usage ;;
 esac

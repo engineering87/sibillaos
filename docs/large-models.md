@@ -73,6 +73,14 @@ context: 32768 tokens (KV cache grows with it; bigger context, more RAM)
 $ sudo sibilla model context default
 ```
 
+Concurrency multiplies the same bill: the KV cache costs context
+times parallel requests. `sibilla model parallel N` sets how many
+requests the engine serves at once with that price stated up front,
+and `parallel default` returns the decision to the engine.
+
+```console
+```
+
 For large models especially: more context means a higher real memory
 footprint than the catalog floor, which assumes the default.
 
