@@ -2092,11 +2092,18 @@ jobs:
           path: inventory
       - name: Install pinned SBOM and scan tools
         run: |
+          # installers fetched from the PINNED TAGS, never a moving
+          # main: trivy's contrib/install.sh left main and the old
+          # curl|sh pipeline swallowed the 404 silently (sh on empty
+          # input exits 0), surfacing two steps later as command not
+          # found. Explicit binary checks make the install fail HERE.
           mkdir -p "$HOME/bin"
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/v1.46.0/install.sh \
             | sh -s -- -b "$HOME/bin" v1.46.0
-          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.72.0/contrib/install.sh \
             | sh -s -- -b "$HOME/bin" v0.72.0
+          "$HOME/bin/syft" version >/dev/null || { echo "syft install failed"; exit 1; }
+          "$HOME/bin/trivy" --version >/dev/null || { echo "trivy install failed"; exit 1; }
           echo "$HOME/bin" >> "$GITHUB_PATH"
       - name: Generate the SBOM of the llmd packages
         run: |
