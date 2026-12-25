@@ -2038,6 +2038,12 @@ jobs:
           # llmd upgrade path, not Canonical's
           sudo apt-mark hold linux-azure linux-image-azure linux-headers-azure \
             linux-tools-azure linux-cloud-tools-azure 2>/dev/null || true
+          # runner-only quirk, third of the family: php8.5-fpm's
+          # postinst restarts its service over the system bus, and a
+          # systemd upgrade in the same transaction can leave the bus
+          # momentarily unreachable - exit 100 from a package no
+          # SibillaOS system carries
+          sudo apt-mark hold php8.5-fpm 2>/dev/null || true
           # the exact commands the README gives the user; `apt upgrade`
           # (not apt-get) installs the new dependencies a grown
           # metapackage brings in, e.g. llmd-mcp
