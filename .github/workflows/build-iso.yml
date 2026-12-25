@@ -1423,11 +1423,17 @@ jobs:
           curl -s http://127.0.0.1:8095/models | jq -r '.data[] | .id + " " + .status.value' | tee status.out
           grep -q "$GRANITE loaded" status.out || { echo "granite not loaded after serving"; RC=1; }
           grep -q "$QWEN loaded" status.out && { echo "both resident despite MODELS_MAX=1"; RC=1; }
-          # the model card comes from the router's /v1/models, by id
-          sudo sibilla model info | tee info.out
-          grep -q "params:" info.out || { echo "model info has no params line on llamacpp"; RC=1; }
+          # the model card comes from the router's /v1/models, by id:
+          # the loaded model has one, the evicted default honestly
+          # reports its staged-not-resident state
+          sudo sibilla model info "$GRANITE" | tee info.out
+          grep -q "params:" info.out || { echo "model info has no params line for the loaded model"; RC=1; }
+          sudo sibilla model info | tee info2.out
+          grep -q "staged, not resident" info2.out \
+            || { echo "info does not report the evicted default as staged"; RC=1; }
           sudo sibilla mem | tee mem.out
-          grep -q "llamacpp serves" mem.out || { echo "sibilla mem does not report the llamacpp engine"; RC=1; }
+          grep -q "resident:" mem.out && grep -q "granite" mem.out \
+            || { echo "sibilla mem does not report the resident router model"; RC=1; }
           # switch back: the rest of the job runs on the ollama engine
           sudo systemctl stop llamacpp.service
           sudo rm -f /etc/llmd/llamacpp.env /etc/llmd/llamacpp-presets.ini

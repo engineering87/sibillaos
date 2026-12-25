@@ -37,10 +37,16 @@ case "$ENGINE" in
     s_kv "resident:" "vllm serves $(cat /etc/llmd/model 2>/dev/null || echo '-') (resident for the process lifetime)"
     ;;
   llamacpp)
-    # llama-server keeps its single model resident for the process
-    # lifetime; the unit's own memory is printed with the services
-    # below
-    s_kv "resident:" "llamacpp serves $(cat /etc/llmd/model 2>/dev/null || echo '-') (resident for the process lifetime)"
+    # router mode: residency is per model, loaded on request and
+    # evicted LRU under MODELS_MAX; ask the router who is resident
+    loaded=$(curl -s -m 5 http://127.0.0.1:8095/models 2>/dev/null \
+      | jq -r '[.data[]? | select(.status.value == "loaded") | .id] | join(", ")' 2>/dev/null || true)
+    if [[ -n "$loaded" ]]; then
+      s_kv "resident:" "$loaded"
+    else
+      s_kv "resident:" "none (staged models load on first request)"
+    fi
+    s_kv "default:" "$(cat /etc/llmd/model 2>/dev/null || echo '-')"
     ;;
   *)
     ps_json=$(curl -s -m 5 http://127.0.0.1:11434/api/ps 2>/dev/null || true)

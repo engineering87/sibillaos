@@ -474,11 +474,18 @@ cmd_info() {
   if [[ "$ENGINE" == "llamacpp" ]]; then
     s_rule
     # llama-server publishes the GGUF metadata on /v1/models
-    local meta
-    meta=$(curl -s -m 10 http://127.0.0.1:8095/v1/models 2>/dev/null \
-      | jq -r --arg m "$model" '([.data[] | select(.id == $m)][0].meta) // .data[0].meta // empty' 2>/dev/null || true)
+    local vm meta staged
+    vm=$(curl -s -m 10 http://127.0.0.1:8095/v1/models 2>/dev/null || true)
+    meta=$(echo "$vm" | jq -r --arg m "$model" '([.data[] | select(.id == $m)][0].meta) // empty' 2>/dev/null || true)
     if [[ -z "$meta" || "$meta" == "null" ]]; then
-      s_kv "engine:" "no card (llamacpp engine not serving: sibilla model use ID)" "$(s_warn)"
+      staged=$(echo "$vm" | jq -r --arg m "$model" '[.data[]? | select(.id == $m)] | length' 2>/dev/null || echo 0)
+      if [[ "$staged" == "1" ]]; then
+        # router mode: a staged model loads on its first request and
+        # only then has an engine card - normal, not a fault
+        s_kv "engine:" "staged, not resident (loads on first request; the card appears once loaded)"
+      else
+        s_kv "engine:" "no card (not staged on the llamacpp engine: sibilla model use ID)" "$(s_warn)"
+      fi
       return 0
     fi
     s_kv "params:"  "$(echo "$meta" | jq -r 'if .n_params then ((.n_params / 1e9 * 10 | floor) / 10 | tostring) + "B" else "-" end')"
