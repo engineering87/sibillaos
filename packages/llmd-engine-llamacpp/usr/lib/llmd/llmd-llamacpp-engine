@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# llmd-llamacpp-engine: launcher for the llama.cpp engine. Serves one
-# model on loopback behind the gateway, same llama-server binary the
-# rerank and guard sidecars use (carried by llmd-llamacpp), different
-# mode: a full OpenAI-compatible chat endpoint on :8095.
+# llmd-llamacpp-engine: launcher for the llama.cpp engine. Since 0.12
+# stage 4 it runs llama-server in ROUTER MODE: the models it serves
+# are defined by /etc/llmd/llamacpp-presets.ini, generated from the
+# signed catalog and the digest-verified store by sibilla model use.
+# One parent process on loopback :8095 behind the gateway, a child
+# instance per loaded model, loading on request by the model field,
+# LRU eviction under MODELS_MAX (default 1: one resident model at a
+# time unless the operator raises it - coexistence without a RAM
+# surprise, ADR v0.22).
 #
-# The model is picked by sibilla model use, which verifies every file
-# against the signed catalog digests before writing /etc/llmd/
-# llamacpp.env. This launcher trusts that file and nothing else: no
-# downloads, no network, loopback only.
+# This launcher trusts the preset file and nothing else: no
+# downloads, no network, loopback only. The keyless service socket
+# stays off, and the router's own download surface is reachable only
+# from the machine itself.
 set -euo pipefail
 
 ROOT=/usr/lib/llmd/llamacpp
-
-# MODEL_FILE is required; MMPROJ_FILE and CTX_SIZE are optional.
-# systemd loads them from /etc/llmd/llamacpp.env (EnvironmentFile).
-[[ -n "${MODEL_FILE:-}" ]] || { echo "MODEL_FILE not set (run: sudo sibilla model use <id>)" >&2; exit 1; }
-[[ -f "$MODEL_FILE" ]] || { echo "model file missing: $MODEL_FILE (run: sudo sibilla model use <id>)" >&2; exit 1; }
+PRESETS="${LLMD_LLAMACPP_PRESETS:-/etc/llmd/llamacpp-presets.ini}"
 
 BIN=$(find "$ROOT" -name llama-server -type f 2>/dev/null | head -1)
 [[ -n "$BIN" && -x "$BIN" ]] || { echo "llama-server not found under $ROOT" >&2; exit 1; }
@@ -24,22 +25,28 @@ BIN=$(find "$ROOT" -name llama-server -type f 2>/dev/null | head -1)
 libdirs=$(find "$ROOT" -type f -name '*.so*' -exec dirname {} \; 2>/dev/null | sort -u | paste -sd: -)
 [[ -n "$libdirs" ]] && export LD_LIBRARY_PATH="$libdirs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-# --jinja applies the chat template embedded in the GGUF, which is
-# what makes tool calling and system prompts behave as upstream
-# intends. The context default is conservative; CTX_SIZE in the env
-# file overrides it per model.
-args=(
-  --host 127.0.0.1 --port 8095
-  --model "$MODEL_FILE"
-  -c "${CTX_SIZE:-8192}"
-  --jinja
-)
-
-# multimodal projector for vision models (sharded GGUFs keep the
-# projector in its own file; the catalog entry names it explicitly)
-if [[ -n "${MMPROJ_FILE:-}" ]]; then
-  [[ -f "$MMPROJ_FILE" ]] || { echo "mmproj file missing: $MMPROJ_FILE" >&2; exit 1; }
-  args+=(--mmproj "$MMPROJ_FILE")
+# legacy single-model form: an env file from before stage 4 still
+# serves, so a machine mid-upgrade never goes dark
+if [[ -n "${MODEL_FILE:-}" && ! -s "$PRESETS" ]]; then
+  [[ -f "$MODEL_FILE" ]] || { echo "model file missing: $MODEL_FILE (run: sudo sibilla model use <id>)" >&2; exit 1; }
+  args=(--host 127.0.0.1 --port 8095 --model "$MODEL_FILE" -c "${CTX_SIZE:-8192}" --jinja)
+  if [[ -n "${MMPROJ_FILE:-}" ]]; then
+    [[ -f "$MMPROJ_FILE" ]] || { echo "mmproj file missing: $MMPROJ_FILE" >&2; exit 1; }
+    args+=(--mmproj "$MMPROJ_FILE")
+  fi
+  exec "$BIN" "${args[@]}"
 fi
 
-exec "$BIN" "${args[@]}"
+[[ -s "$PRESETS" ]] || { echo "no presets at $PRESETS (run: sudo sibilla model use <id>)" >&2; exit 1; }
+
+# --jinja applies each GGUF's embedded chat template; the context
+# default is the appliance's governed 8192, overridable globally via
+# CTX_SIZE in the env file or per model in the preset. MODELS_MAX
+# defaults to 1: a request for another staged model evicts the idle
+# one (LRU) instead of stacking giants in RAM.
+exec "$BIN" \
+  --host 127.0.0.1 --port 8095 \
+  --models-preset "$PRESETS" \
+  --models-max "${MODELS_MAX:-1}" \
+  -c "${CTX_SIZE:-8192}" \
+  --jinja

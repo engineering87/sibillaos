@@ -139,6 +139,15 @@ geometry is what makes a 35B model honest on CPU-heavy boxes: 3B
 active parameters per token decode at small-model speed, and
 `sibilla bench` tells you what your hardware really does with it.
 
+Since stage 4 the engine serves every staged model, not one: the
+server runs in router mode, requests name the model by its catalog
+id, and an idle model is evicted when another is requested. The
+default is deliberately one resident model at a time (MODELS_MAX=1
+in /etc/llmd/llamacpp.env): coexistence never stacks two giants in
+RAM unless the operator, knowing the machine, raises the limit.
+`sibilla model use` stages and verifies; what is staged and reviewed
+is what the router serves, nothing else.
+
 ## Supply chain, same rules
 
 Large-tier ollama entries come from the ollama.com registry rather

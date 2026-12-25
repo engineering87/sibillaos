@@ -8,7 +8,8 @@
       "family": "Qwen3 0.6B",
       "license": "Apache-2.0",
       "engines": [
-        "ollama"
+        "ollama",
+        "llamacpp"
       ],
       "tier": "cpu",
       "verified": true,
@@ -37,7 +38,14 @@
         "Q6_K_L": "sha256:f3356ceb1dc0916ceb45022b50351cc7341aeaa3b15ec89e71fc4194f603b538",
         "Q8_0": "sha256:c159d1518f16bc42533d9a09f034eb598b670341adc2b08b9a9751614aea71eb",
         "bf16": "sha256:6bbe7c978ab2dab9f4e70c040ef4ad53928cacf3d24bc5dc7252aff93be92386"
-      }
+      },
+      "files": [
+        {
+          "name": "Qwen_Qwen3-0.6B-Q4_K_M.gguf",
+          "sha256": "9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14",
+          "url": "https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen_Qwen3-0.6B-Q4_K_M.gguf"
+        }
+      ]
     },
     {
       "id": "hf.co/bartowski/Qwen_Qwen3-4B-GGUF",

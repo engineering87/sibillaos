@@ -1354,62 +1354,83 @@ jobs:
             -d "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}], \"max_tokens\": 10}" || true)
           [ "$code" = "200" ] || { echo "chat broken after guard disable (got $code)"; RC=1; }
           exit "$RC"
-      - name: The third engine serves (llamacpp)
+      - name: The third engine serves (llamacpp, router mode)
         run: |
           RC=0
           GRANITE="hf.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF"
           GFILE="granite-3.1-3b-a800m-instruct-Q4_K_M.gguf"
           GDIR="/var/lib/llmd/models/llamacpp/hf.co_bartowski_granite-3.1-3b-a800m-instruct-GGUF"
+          QWEN="hf.co/bartowski/Qwen_Qwen3-0.6B-GGUF"
+          QFILE="Qwen_Qwen3-0.6B-Q4_K_M.gguf"
+          QDIR="/var/lib/llmd/models/llamacpp/hf.co_bartowski_Qwen_Qwen3-0.6B-GGUF"
           PREV_MODEL=$(sudo cat /etc/llmd/model)
-          # the model rides the artifact cache like the GGUFs; a
-          # pre-placed verified file makes use skip the download
+          # the models ride the artifact cache; pre-placed verified
+          # files make use skip the downloads
           mkdir -p gguf-cache
           if [ -f gguf-cache/granite-q4.gguf ]; then
-            sudo mkdir -p "$GDIR"
-            sudo cp gguf-cache/granite-q4.gguf "$GDIR/$GFILE"
+            sudo mkdir -p "$GDIR" && sudo cp gguf-cache/granite-q4.gguf "$GDIR/$GFILE"
+          fi
+          if [ -f gguf-cache/q4.gguf ]; then
+            sudo mkdir -p "$QDIR" && sudo cp gguf-cache/q4.gguf "$QDIR/$QFILE"
           fi
           # engine switch, the file the whole machine keys off
           echo llamacpp | sudo tee /etc/llmd/engine
+          # staging both models: use verifies fail-closed and
+          # regenerates the router presets from the signed catalog
           sudo sibilla model use "$GRANITE" | tee use.out
           grep -q "verified: $GFILE" use.out \
-            || { echo "use did not verify the model file against the catalog"; RC=1; }
+            || { echo "use did not verify granite against the catalog"; RC=1; }
+          sudo sibilla model use "$QWEN" | tee use2.out
+          grep -q "verified: $QFILE" use2.out \
+            || { echo "use did not verify the 0.6B against the catalog"; RC=1; }
+          grep -q "2 staged model" use2.out \
+            || { echo "presets do not carry both staged models"; RC=1; }
           sudo cp "$GDIR/$GFILE" gguf-cache/granite-q4.gguf
           sudo chown "$USER" gguf-cache/granite-q4.gguf
           # the gateway follows the engine file at render time
           sudo /usr/lib/llmd/llmd-gateway-render
           sudo systemctl reload-or-restart caddy
-          # llama-server loads the model before answering /health
+          # the router parent answers /models as soon as it is up
           ok=""
           for _ in $(seq 1 60); do
-            curl -s -m 5 http://127.0.0.1:8095/health 2>/dev/null | grep -q '"ok"' && { ok=1; break; }
+            curl -s -m 5 http://127.0.0.1:8095/models 2>/dev/null | jq -e '.data | length == 2' >/dev/null 2>&1 && { ok=1; break; }
             sleep 2
           done
-          [ -n "$ok" ] || { echo "llamacpp engine never became healthy"
+          [ -n "$ok" ] || { echo "router never listed both staged models"
                             sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
           KEY=$(sudo cat /etc/llmd/apikey)
-          # unauthenticated requests must die at the gateway, same as
-          # on every other engine
+          # unauthenticated requests must die at the gateway
           code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 \
             -X POST http://127.0.0.1:8080/v1/chat/completions \
             -H "Content-Type: application/json" -d '{}' || true)
           [ "$code" = "401" ] || { echo "unauthenticated chat request got $code"; RC=1; }
-          # a real chat completion through gateway auth, llama.cpp
-          # behind it: the OpenAI surface must hold across engines
-          OUT=$(curl -s -m 180 -X POST http://127.0.0.1:8080/v1/chat/completions \
-            -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-            -d '{"model":"granite","messages":[{"role":"user","content":"Reply with exactly: pong"}],"max_tokens":20}' || true)
-          echo "chat: $OUT"
-          echo "$OUT" | jq -e '.choices[0].message.content | length > 0' >/dev/null \
-            || { echo "no completion content through the llamacpp engine"
+          chatby() { # chatby <catalog-id> <outfile>: through gateway auth
+            curl -s -m 300 -X POST http://127.0.0.1:8080/v1/chat/completions \
+              -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+              -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with one short sentence: hello!\"}],\"max_tokens\":120}" \
+              > "$2"
+            jq -e '(.choices[0].message.content // "") + (.choices[0].message.reasoning_content // "") | length > 0' "$2" >/dev/null \
+              || { echo "--- $2:"; cat "$2"; echo; return 1; }
+          }
+          # routing by catalog id, loading on request; under the
+          # default MODELS_MAX=1 the second chat evicts the first
+          chatby "$QWEN" chatq.json \
+            || { echo "chat on the staged default failed"
                  sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
-          # the model card comes from llama-server's /v1/models metadata
+          chatby "$GRANITE" chatg.json \
+            || { echo "chat on the second staged model failed"
+                 sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
+          curl -s http://127.0.0.1:8095/models | jq -r '.data[] | .id + " " + .status.value' | tee status.out
+          grep -q "$GRANITE loaded" status.out || { echo "granite not loaded after serving"; RC=1; }
+          grep -q "$QWEN loaded" status.out && { echo "both resident despite MODELS_MAX=1"; RC=1; }
+          # the model card comes from the router's /v1/models, by id
           sudo sibilla model info | tee info.out
           grep -q "params:" info.out || { echo "model info has no params line on llamacpp"; RC=1; }
           sudo sibilla mem | tee mem.out
           grep -q "llamacpp serves" mem.out || { echo "sibilla mem does not report the llamacpp engine"; RC=1; }
           # switch back: the rest of the job runs on the ollama engine
           sudo systemctl stop llamacpp.service
-          sudo rm -f /etc/llmd/llamacpp.env
+          sudo rm -f /etc/llmd/llamacpp.env /etc/llmd/llamacpp-presets.ini
           echo ollama | sudo tee /etc/llmd/engine
           echo "$PREV_MODEL" | sudo tee /etc/llmd/model
           sudo /usr/lib/llmd/llmd-gateway-render
