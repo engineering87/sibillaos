@@ -219,6 +219,34 @@ Zed (settings.json)
 (Zed asks for the key itself and stores it in its credential store;
 paste the one above)
 
+Codex CLI (~/.codex/config.toml, user-level)
+--------------------------------------------
+model = "$MODEL"
+model_provider = "sibillaos"
+[model_providers.sibillaos]
+name = "SibillaOS"
+base_url = "$BASE"
+env_key = "SIBILLAOS_API_KEY"
+
+export SIBILLAOS_API_KEY=$KEY
+(the key lives in the environment, never in the file; add the TOML
+to your existing config.toml rather than replacing it)
+
+Copilot CLI (~/.copilot/providers.json)
+---------------------------------------
+{
+  "providers": [
+    { "name": "sibillaos", "type": "openai",
+      "baseUrl": "$BASE", "apiKey": "$KEY" }
+  ],
+  "models": [
+    { "id": "$MODEL", "provider": "sibillaos" }
+  ]
+}
+(this file holds the key: keep it chmod 600. If it already has
+providers and models, add to them instead of replacing; switch
+models in the CLI with /model)
+
 Any OpenAI-compatible client
 ----------------------------
 export OPENAI_BASE_URL=$BASE

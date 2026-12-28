@@ -21,6 +21,16 @@ URL=http://127.0.0.1:8080/v1/chat/completions
 PROMPT="Write four sentences about lighthouses."
 RUNS=3
 
+# a long FIXED prefix for the prefix-cache measurement: the realistic
+# case (RAG over one document, a long system prompt, multi-turn chat)
+# sends the same opening tokens again and again. The first request
+# pays the full prefill; whether the second one does depends on the
+# engine's prefix cache. Both numbers are reported, cold and warm.
+LONG_PREFIX="You are the archivist of a lighthouse authority. The following regulations apply to every answer. "
+for _ in $(seq 1 60); do
+  LONG_PREFIX="${LONG_PREFIX}Keepers shall log every lamp inspection in the ledger before dusk and report anomalies to the harbour master without delay. "
+done
+
 req_body() {
   local stream="$1" max="$2"
   printf '{"model":"%s","stream":%s,"max_tokens":%s,"messages":[{"role":"user","content":"%s"}]}' \
@@ -43,6 +53,25 @@ start=$(date +%s%N)
 )
 ttft_ms=$(( ($(date +%s%N) - start) / 1000000 ))
 [[ "$ttft_ms" -gt 0 ]] || { echo "no streamed token arrived" >&2; exit 1; }
+
+echo "measuring the prefix-cache effect (long prompt, cold then warm) ..." >&2
+prefix_body() {
+  jq -cn --arg m "$MODEL" --arg p "$LONG_PREFIX" --arg q "$1" \
+    '{model: $m, stream: true, max_tokens: 16, messages: [{role: "user", content: ($p + $q)}]}'
+}
+prefix_ttft() { # one streamed request, TTFT in ms
+  local body="$1" t0
+  t0=$(date +%s%N)
+  (
+    set +o pipefail
+    curl -sN -m 600 "$URL" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+      -d "$body" 2>/dev/null | grep -m1 '^data:' >/dev/null
+  )
+  echo $(( ($(date +%s%N) - t0) / 1000000 ))
+}
+cold_ms=$(prefix_ttft "$(prefix_body 'Question one: when is the ledger filled in?')")
+warm_ms=$(prefix_ttft "$(prefix_body 'Question two: who receives anomaly reports?')")
+[[ "$cold_ms" -gt 0 && "$warm_ms" -gt 0 ]] || { echo "prefix measurement failed" >&2; exit 1; }
 
 echo "measuring generation speed ($RUNS runs) ..." >&2
 tps_list=""
@@ -82,6 +111,8 @@ cat <<TABLE
 | gpu | ${gpu:-none} |
 | sibillaos | $ver |
 | time to first token | $ttft_ms ms |
+| long prefix, cold | $cold_ms ms to first token |
+| long prefix, warm | $warm_ms ms (same prefix again; the gap is the prefix cache) |
 | generation | $tps tok/s (median of $RUNS) |
 
 TABLE

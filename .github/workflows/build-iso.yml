@@ -719,6 +719,8 @@ jobs:
                 $SSH "echo sibilla | sudo -S sibilla-connect" > connect.out || RC=1
                 head -12 connect.out || true
                 grep -q "apiBase" connect.out || { echo "connect kit missing apiBase"; RC=1; }
+                grep -q "model_providers.sibillaos" connect.out || { echo "connect kit missing the Codex CLI section"; RC=1; }
+                grep -q "providers.json" connect.out || { echo "connect kit missing the Copilot CLI section"; RC=1; }
                 # webui plumbing: the quadlet must convert on the target
                 # and the flag file must gate activation; the image pull
                 # is too heavy for CI, so the service is stopped right
@@ -1736,6 +1738,7 @@ jobs:
             grep -q "## SibillaOS bench" bench.out || { echo "no bench header"; exit 1; }
             grep -q "time to first token" bench.out || { echo "no ttft row"; exit 1; }
             grep -Eq "\| generation \| [0-9]+\.[0-9] tok/s" bench.out || { echo "no generation row"; exit 1; }
+            grep -q "long prefix, warm" bench.out || { echo "no prefix-cache row"; exit 1; }
             KEY=$(sudo cat /etc/llmd/apikey)
             grep -q "$KEY" bench.out && { echo "bench leaked the api key"; exit 1; } || true
             echo "BENCH OK"
