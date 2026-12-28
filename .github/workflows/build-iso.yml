@@ -1761,6 +1761,9 @@ jobs:
           say "sibilla status"
           sibilla status
           sleep 1
+          say "sibilla model list"
+          sibilla model list
+          sleep 1
           say 'KEY=$(sudo cat /etc/llmd/apikey)  MODEL=$(sudo cat /etc/llmd/model)'
           KEY=$(sudo cat /etc/llmd/apikey); MODEL=$(sudo cat /etc/llmd/model)
           sleep 1
