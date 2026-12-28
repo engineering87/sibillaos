@@ -23,6 +23,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Install QEMU and OVMF (the runner image no longer ships them)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf
       - name: Firmware forensics
         run: |
           echo "--- runner image ---"
