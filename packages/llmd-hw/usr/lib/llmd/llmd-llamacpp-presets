@@ -14,6 +14,8 @@ set -euo pipefail
 CATALOG="${LLMD_CATALOG:-/usr/share/llmd/models.json}"
 STORE="${LLMD_LLAMACPP_STORE:-/var/lib/llmd/models/llamacpp}"
 OUT="${LLMD_LLAMACPP_PRESETS:-/etc/llmd/llamacpp-presets.ini}"
+DEFAULT_MODEL_FILE="${LLMD_DEFAULT_MODEL_FILE:-/etc/llmd/model}"
+WARM_FLAG="${LLMD_LLAMACPP_WARM:-/etc/llmd/llamacpp-warm}"
 
 command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
 [[ -r "$CATALOG" ]] || { echo "catalog not readable: $CATALOG" >&2; exit 1; }
@@ -54,6 +56,11 @@ while IFS= read -r entry; do
       kind=$(echo "$entry" | jq -r '[.files[] | select(.draft? != null)][0].draft')
       echo "spec-draft-model = $dir/$draft"
       echo "spec-type = draft-$kind"
+    fi
+    # warm (sibilla model warm on): the DEFAULT model loads at engine
+    # start instead of on its first request
+    if [[ -f "$WARM_FLAG" && "$id" == "$(cat "$DEFAULT_MODEL_FILE" 2>/dev/null)" ]]; then
+      echo "load-on-startup = true"
     fi
     echo
   } >> "$tmp"

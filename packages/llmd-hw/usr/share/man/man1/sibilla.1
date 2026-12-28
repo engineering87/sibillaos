@@ -80,7 +80,9 @@ removes the override.
 .B warm on|off
 keeps the served model resident instead of letting the engine unload
 it after idle: the first request after a quiet hour stops paying the
-reload, at the stated cost of the RAM staying taken while quiet.
+reload, at the stated cost of the RAM staying taken while quiet. On
+the llamacpp engine, warm loads the default model at engine start
+instead of on its first request.
 .B cache q8|default
 quantizes the KV cache to q8_0 and enables flash attention with it:
 half the context memory for a negligible quality cost, reverted with

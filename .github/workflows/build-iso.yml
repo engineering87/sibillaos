@@ -1445,9 +1445,18 @@ jobs:
           sudo sibilla mem | tee mem.out
           grep -q "resident:" mem.out && grep -q "granite" mem.out \
             || { echo "sibilla mem does not report the resident router model"; RC=1; }
+          # warm on this engine means load-on-startup in the default
+          # model's preset; off removes it
+          sudo sibilla model warm on
+          sudo grep -q "load-on-startup = true" /etc/llmd/llamacpp-presets.ini \
+            || { echo "warm on did not land in the presets"; RC=1; }
+          sudo sibilla model warm off
+          if sudo grep -q "load-on-startup" /etc/llmd/llamacpp-presets.ini; then
+            echo "warm off did not remove load-on-startup"; RC=1
+          fi
           # switch back: the rest of the job runs on the ollama engine
           sudo systemctl stop llamacpp.service
-          sudo rm -f /etc/llmd/llamacpp.env /etc/llmd/llamacpp-presets.ini
+          sudo rm -f /etc/llmd/llamacpp.env /etc/llmd/llamacpp-presets.ini /etc/llmd/llamacpp-warm
           echo ollama | sudo tee /etc/llmd/engine
           echo "$PREV_MODEL" | sudo tee /etc/llmd/model
           sudo /usr/lib/llmd/llmd-gateway-render
