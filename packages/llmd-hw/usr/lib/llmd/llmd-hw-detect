@@ -2,6 +2,19 @@
 # llmd-hw-detect: detect the GPU and pick the engine (vllm|ollama).
 # Rule (architecture.md, section 5): vLLM if an NVIDIA GPU has >= 24 GB VRAM,
 # Ollama otherwise.
+#
+# Why a 24 GB AMD card still goes to Ollama (asked by a reader of
+# this very file, December 2026): three deliberate reasons, not an
+# oversight. First, our vLLM ships in a pinned CUDA container image;
+# serving ROCm would mean a second image to pin and vet. Second,
+# vLLM's ROCm support matrix is datacenter-first (MI2xx/MI3xx) and
+# consumer gfx11 is rough terrain. Third, and decisive: on AMD the
+# real enemy is the silent fallback - installs that quietly ran on
+# CPU are the v0.7 lesson - so detection sends AMD where first boot
+# completes the ROCm runtime and failures are diagnosable. The
+# threshold goes vendor-neutral the day the GPU validation program
+# (docs/validation/gpu.md) shows vLLM-on-ROCm holding on consumer
+# cards. That is an open call.
 set -euo pipefail
 
 THRESHOLD_MB=24000
@@ -40,8 +53,20 @@ else
   engine="ollama"
 fi
 
+# unified-memory tier (Strix Halo, DGX Spark class): a GPU that shares
+# a large system memory pool. Recognized and REPORTED, never acted on:
+# the engine choice stays conservative, and the llamacpp engine with
+# its router mode is the recommendation for this tier (ADR v0.22),
+# opted into with sibilla setup --engine llamacpp.
+mem_gb=$(awk '/MemTotal/ {print int($2/1048576)}' "${LLMD_MEMINFO:-/proc/meminfo}" 2>/dev/null || echo 0)
+unified="false"
+if [[ "$mem_gb" -ge 90 && "$vendor" != "none" && "$vram_mb" -lt "$THRESHOLD_MB" ]]; then
+  unified="true"
+fi
+
 if [[ $JSON -eq 1 ]]; then
-  printf '{"vendor":"%s","vram_mb":%s,"engine":"%s"}\n' "$vendor" "$vram_mb" "$engine"
+  printf '{"vendor":"%s","vram_mb":%s,"mem_gb":%s,"unified_memory_candidate":%s,"engine":"%s"}\n' \
+    "$vendor" "$vram_mb" "$mem_gb" "$unified" "$engine"
 else
   echo "$engine"
 fi

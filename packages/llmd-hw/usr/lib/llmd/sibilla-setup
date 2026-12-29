@@ -10,13 +10,13 @@
 # source on its own.
 set -euo pipefail
 
-OLLAMA_VERSION="0.40.11"
+OLLAMA_VERSION="0.40.19"
 MODEL=""
 ENGINE=""
 
 usage() {
   cat <<USAGE
-usage: sibilla setup [--model MODEL_ID] [--engine ollama|vllm]
+usage: sibilla setup [--model MODEL_ID] [--engine ollama|vllm|llamacpp]
 
   Detect the hardware, install the engine if needed, pull a model and
   serve an OpenAI-compatible API on port 8080. Run as root.

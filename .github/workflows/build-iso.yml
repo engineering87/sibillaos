@@ -69,6 +69,24 @@ jobs:
           jq -e '[.models[].digests? // {} | to_entries[] | .value
                   | select(test("^sha256:[0-9a-f]{64}$") | not)] | length == 0' \
             catalog/models.json >/dev/null || { echo "malformed digest in catalog"; exit 1; }
+          # llamacpp entries are served from explicit per-file pins:
+          # every file needs a name, a bare-hex sha256 and an https
+          # URL (sharded GGUFs and multimodal projectors are separate
+          # files, which is the point of the convention)
+          # role-bearing entries (reranker, guard) ride the same binary
+          # but are managed by their own enable commands with their own
+          # digest pins: the files[] convention is for chat models
+          jq -e '[.models[] | select(.engines[]? == "llamacpp")
+                  | select((.role? // "") == "")
+                  | select((.files? // []) | length == 0)] | length == 0' \
+            catalog/models.json >/dev/null \
+            || { echo "a llamacpp chat entry has no files list"; exit 1; }
+          jq -e '[.models[] | select(.engines[]? == "llamacpp") | .files[]?
+                  | select(((.name? // "") == "")
+                           or ((.sha256? // "") | test("^[0-9a-f]{64}$") | not)
+                           or ((.url? // "") | startswith("https://") | not))] | length == 0' \
+            catalog/models.json >/dev/null \
+            || { echo "a llamacpp files entry is missing name, sha256 or https url"; exit 1; }
           # when the maintainer signature and the project key exist,
           # the catalog must verify
           if [ -f catalog/models.json.asc ] && [ -f apt/sibillaos-archive-key.asc ]; then
@@ -250,6 +268,17 @@ jobs:
           printf '#!/bin/sh\nexit 0\n' > "$STUB/lspci"; chmod +x "$STUB/lspci"
           PATH="$STUB:$PATH" bash $DETECT --json > /tmp/detect.out
           expect '"vendor":"none"' "no gpu"; expect '"engine":"ollama"' "cpu engine"
+          # unified-memory candidate: AMD APU + 128 GB system RAM ->
+          # recognized and reported, engine choice unchanged (ADR v0.22)
+          printf 'MemTotal: 134217728 kB\n' > "$RUNNER_TEMP/meminfo-big"
+          printf '#!/bin/sh\necho "03:00.0 VGA compatible controller: AMD Radeon Graphics (Strix Halo)"\n' > "$STUB/lspci"
+          PATH="$STUB:$PATH" LLMD_MEMINFO="$RUNNER_TEMP/meminfo-big" bash $DETECT --json > /tmp/detect.out
+          expect '"unified_memory_candidate":true' "unified recognized"
+          expect '"engine":"ollama"' "unified engine unchanged"
+          # datacenter NVIDIA with big RAM is NOT unified: vllm territory
+          printf '#!/bin/sh\necho 81920\n' > "$STUB/nvidia-smi"; chmod +x "$STUB/nvidia-smi"
+          PATH="$STUB:$PATH" LLMD_MEMINFO="$RUNNER_TEMP/meminfo-big" bash $DETECT --json > /tmp/detect.out
+          expect '"unified_memory_candidate":false' "datacenter not unified"
           echo "hardware detection matrix OK"
       - name: Validate Quadlet units
         # dry-run the podman systemd generator against our .container
@@ -690,6 +719,8 @@ jobs:
                 $SSH "echo sibilla | sudo -S sibilla-connect" > connect.out || RC=1
                 head -12 connect.out || true
                 grep -q "apiBase" connect.out || { echo "connect kit missing apiBase"; RC=1; }
+                grep -q "model_providers.sibillaos" connect.out || { echo "connect kit missing the Codex CLI section"; RC=1; }
+                grep -q "providers.json" connect.out || { echo "connect kit missing the Copilot CLI section"; RC=1; }
                 # webui plumbing: the quadlet must convert on the target
                 # and the flag file must gate activation; the image pull
                 # is too heavy for CI, so the service is stopped right
@@ -944,8 +975,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: gguf-cache
-          key: gguf-9acfc1e0-c159d151-3e243421-60ed5bc3-v1
+          key: gguf-9acfc1e0-c159d151-3e243421-60ed5bc3-48e0edcd-v1
           restore-keys: |
+            gguf-9acfc1e0-c159d151-3e243421-60ed5bc3-v1
             gguf-9acfc1e0-c159d151-3e243421-v1
       - name: Build debs and a local apt repo
         run: |
@@ -1047,6 +1079,17 @@ jobs:
           sudo sibilla model context default
           if sudo systemctl show ollama.service -p Environment | grep -q "OLLAMA_CONTEXT_LENGTH=4096"; then
             echo "context default did not remove the override"; RC=1
+          fi
+          # parallel: the override must land, inference must survive
+          # it, and default must remove it
+          sudo sibilla model parallel 2
+          sudo systemctl show ollama.service -p Environment | grep -q "OLLAMA_NUM_PARALLEL=2" \
+            || { echo "parallel 2 did not land"; RC=1; }
+          sudo sibilla model parallel | grep -q "parallel: 2" \
+            || { echo "parallel does not report its own override"; RC=1; }
+          sudo sibilla model parallel default
+          if sudo systemctl show ollama.service -p Environment | grep -q "OLLAMA_NUM_PARALLEL"; then
+            echo "parallel default did not remove the override"; RC=1
           fi
           # warm: the keep-alive override must land and go away
           sudo sibilla model warm on
@@ -1324,6 +1367,108 @@ jobs:
             -d "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}], \"max_tokens\": 10}" || true)
           [ "$code" = "200" ] || { echo "chat broken after guard disable (got $code)"; RC=1; }
           exit "$RC"
+      - name: The third engine serves (llamacpp, router mode)
+        run: |
+          RC=0
+          GRANITE="hf.co/bartowski/granite-3.1-3b-a800m-instruct-GGUF"
+          GFILE="granite-3.1-3b-a800m-instruct-Q4_K_M.gguf"
+          GDIR="/var/lib/llmd/models/llamacpp/hf.co_bartowski_granite-3.1-3b-a800m-instruct-GGUF"
+          QWEN="hf.co/bartowski/Qwen_Qwen3-0.6B-GGUF"
+          QFILE="Qwen_Qwen3-0.6B-Q4_K_M.gguf"
+          QDIR="/var/lib/llmd/models/llamacpp/hf.co_bartowski_Qwen_Qwen3-0.6B-GGUF"
+          PREV_MODEL=$(sudo cat /etc/llmd/model)
+          # the models ride the artifact cache; pre-placed verified
+          # files make use skip the downloads
+          mkdir -p gguf-cache
+          if [ -f gguf-cache/granite-q4.gguf ]; then
+            sudo mkdir -p "$GDIR" && sudo cp gguf-cache/granite-q4.gguf "$GDIR/$GFILE"
+          fi
+          if [ -f gguf-cache/q4.gguf ]; then
+            sudo mkdir -p "$QDIR" && sudo cp gguf-cache/q4.gguf "$QDIR/$QFILE"
+          fi
+          # engine switch, the file the whole machine keys off
+          echo llamacpp | sudo tee /etc/llmd/engine
+          # staging both models: use verifies fail-closed and
+          # regenerates the router presets from the signed catalog
+          sudo sibilla model use "$GRANITE" | tee use.out
+          grep -q "verified: $GFILE" use.out \
+            || { echo "use did not verify granite against the catalog"; RC=1; }
+          sudo sibilla model use "$QWEN" | tee use2.out
+          grep -q "verified: $QFILE" use2.out \
+            || { echo "use did not verify the 0.6B against the catalog"; RC=1; }
+          grep -q "2 staged model" use2.out \
+            || { echo "presets do not carry both staged models"; RC=1; }
+          sudo cp "$GDIR/$GFILE" gguf-cache/granite-q4.gguf
+          sudo chown "$USER" gguf-cache/granite-q4.gguf
+          # the gateway follows the engine file at render time
+          sudo /usr/lib/llmd/llmd-gateway-render
+          sudo systemctl reload-or-restart caddy
+          # the router parent answers /models as soon as it is up
+          ok=""
+          for _ in $(seq 1 60); do
+            curl -s -m 5 http://127.0.0.1:8095/models 2>/dev/null | jq -e '.data | length == 2' >/dev/null 2>&1 && { ok=1; break; }
+            sleep 2
+          done
+          [ -n "$ok" ] || { echo "router never listed both staged models"
+                            sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
+          KEY=$(sudo cat /etc/llmd/apikey)
+          # unauthenticated requests must die at the gateway
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 \
+            -X POST http://127.0.0.1:8080/v1/chat/completions \
+            -H "Content-Type: application/json" -d '{}' || true)
+          [ "$code" = "401" ] || { echo "unauthenticated chat request got $code"; RC=1; }
+          chatby() { # chatby <catalog-id> <outfile>: through gateway auth
+            curl -s -m 300 -X POST http://127.0.0.1:8080/v1/chat/completions \
+              -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+              -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with one short sentence: hello!\"}],\"max_tokens\":120}" \
+              > "$2"
+            jq -e '(.choices[0].message.content // "") + (.choices[0].message.reasoning_content // "") | length > 0' "$2" >/dev/null \
+              || { echo "--- $2:"; cat "$2"; echo; return 1; }
+          }
+          # routing by catalog id, loading on request; under the
+          # default MODELS_MAX=1 the second chat evicts the first
+          chatby "$QWEN" chatq.json \
+            || { echo "chat on the staged default failed"
+                 sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
+          chatby "$GRANITE" chatg.json \
+            || { echo "chat on the second staged model failed"
+                 sudo journalctl -u llamacpp.service --no-pager | tail -30; RC=1; }
+          curl -s http://127.0.0.1:8095/models | jq -r '.data[] | .id + " " + .status.value' | tee status.out
+          grep -q "$GRANITE loaded" status.out || { echo "granite not loaded after serving"; RC=1; }
+          grep -q "$QWEN loaded" status.out && { echo "both resident despite MODELS_MAX=1"; RC=1; }
+          # the model card comes from the router's /v1/models, by id:
+          # the loaded model has one, the evicted default honestly
+          # reports its staged-not-resident state
+          sudo sibilla model info "$GRANITE" | tee info.out
+          grep -q "params:" info.out || { echo "model info has no params line for the loaded model"; RC=1; }
+          sudo sibilla model info | tee info2.out
+          grep -q "staged, not resident" info2.out \
+            || { echo "info does not report the evicted default as staged"; RC=1; }
+          sudo sibilla mem | tee mem.out
+          grep -q "resident:" mem.out && grep -q "granite" mem.out \
+            || { echo "sibilla mem does not report the resident router model"; RC=1; }
+          # warm on this engine means load-on-startup in the default
+          # model's preset; off removes it
+          sudo sibilla model warm on
+          sudo grep -q "load-on-startup = true" /etc/llmd/llamacpp-presets.ini \
+            || { echo "warm on did not land in the presets"; RC=1; }
+          sudo sibilla model warm off
+          if sudo grep -q "load-on-startup" /etc/llmd/llamacpp-presets.ini; then
+            echo "warm off did not remove load-on-startup"; RC=1
+          fi
+          # switch back: the rest of the job runs on the ollama engine
+          sudo systemctl stop llamacpp.service
+          sudo rm -f /etc/llmd/llamacpp.env /etc/llmd/llamacpp-presets.ini /etc/llmd/llamacpp-warm
+          echo ollama | sudo tee /etc/llmd/engine
+          echo "$PREV_MODEL" | sudo tee /etc/llmd/model
+          sudo /usr/lib/llmd/llmd-gateway-render
+          sudo systemctl reload-or-restart caddy
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 120 \
+            -X POST http://127.0.0.1:8080/v1/chat/completions \
+            -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -d "{\"model\":\"$PREV_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":5}" || true)
+          [ "$code" = "200" ] || { echo "ollama engine did not come back after the switch (got $code)"; RC=1; }
+          exit "$RC"
       - name: OIDC login flow through the gateway (dex as the IdP)
         run: |
           RC=0
@@ -1368,8 +1513,15 @@ jobs:
           # the client secret arrives on stdin, as the command demands
           printf 'ci-client-secret' | sudo sibilla oidc enable \
             http://127.0.0.1:5556/dex sibillaos http://127.0.0.1:3000
-          # unauthenticated browsers are redirected to the provider
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
+          # unauthenticated browsers are redirected to the provider.
+          # oauth2-proxy answers only after its OIDC discovery: a probe
+          # fired too early gets a 502 from caddy, so retry briefly
+          code=""
+          for _ in $(seq 1 15); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || true)
+            [ "$code" = "302" ] && break
+            sleep 2
+          done
           [ "$code" = "302" ] || { echo "expected a login redirect, got $code"
             sudo journalctl -u llmd-oidc.service --no-pager | tail -20; RC=1; }
           # the whole authorization-code dance, cookies and all
@@ -1586,6 +1738,7 @@ jobs:
             grep -q "## SibillaOS bench" bench.out || { echo "no bench header"; exit 1; }
             grep -q "time to first token" bench.out || { echo "no ttft row"; exit 1; }
             grep -Eq "\| generation \| [0-9]+\.[0-9] tok/s" bench.out || { echo "no generation row"; exit 1; }
+            grep -q "long prefix, warm" bench.out || { echo "no prefix-cache row"; exit 1; }
             KEY=$(sudo cat /etc/llmd/apikey)
             grep -q "$KEY" bench.out && { echo "bench leaked the api key"; exit 1; } || true
             echo "BENCH OK"
@@ -1608,6 +1761,9 @@ jobs:
           say "sibilla status"
           sibilla status
           sleep 1
+          say "sibilla model list"
+          sibilla model list
+          sleep 1
           say 'KEY=$(sudo cat /etc/llmd/apikey)  MODEL=$(sudo cat /etc/llmd/model)'
           KEY=$(sudo cat /etc/llmd/apikey); MODEL=$(sudo cat /etc/llmd/model)
           sleep 1
@@ -1624,31 +1780,46 @@ jobs:
           KEY=$(sudo cat /etc/llmd/apikey)
           grep -q "$KEY" demo.cast && { echo "demo recording leaked the api key"; exit 1; } || true
           # quiet-corner terminal profile so the rendered demo wears
-          # the brand palette instead of asciinema's default
+          # the brand palette instead of asciinema's default. The
+          # parser (term-schemes) takes the LAST dot-separated segment
+          # of each key and never strips a leading "*", so the
+          # xresources glob form silently parses to nothing - and it
+          # requires colorBD and cursorColor. The original profile had
+          # both mistakes, which is why no tag ever shipped a demo.svg
+          # while the soft-fail below said "the cast still ships".
           cat > /tmp/sibilla.xrdb <<'XRDB'
-          *background: #0c1611
-          *foreground: #cfe8d8
-          *color0:  #081b11
-          *color1:  #e06c60
-          *color2:  #3ddc84
-          *color3:  #f5c542
-          *color4:  #2e9e63
-          *color5:  #7fbf9a
-          *color6:  #a8e063
-          *color7:  #eaf7ee
-          *color8:  #14402a
-          *color9:  #e06c60
-          *color10: #3ddc84
-          *color11: #f5c542
-          *color12: #2e9e63
-          *color13: #7fbf9a
-          *color14: #a8e063
-          *color15: #eaf7ee
+          background: #0c1611
+          foreground: #cfe8d8
+          colorBD: #eaf7ee
+          cursorColor: #3ddc84
+          color0: #081b11
+          color1: #e06c60
+          color2: #3ddc84
+          color3: #f5c542
+          color4: #2e9e63
+          color5: #7fbf9a
+          color6: #a8e063
+          color7: #eaf7ee
+          color8: #14402a
+          color9: #e06c60
+          color10: #3ddc84
+          color11: #f5c542
+          color12: #2e9e63
+          color13: #7fbf9a
+          color14: #a8e063
+          color15: #eaf7ee
           XRDB
-          (sudo npm install -g svg-term-cli >/dev/null 2>&1 \
-            && svg-term --in demo.cast --out demo.svg --window --no-cursor \
-                 --term xresources --profile /tmp/sibilla.xrdb) \
-            || echo "svg render unavailable; the cast still ships"
+          # pinned like everything else, installed locally (no sudo -g
+          # into the runner's node tree), and a failed render fails
+          # the job: a silent fallback is how the broken profile hid
+          # for four release cycles
+          mkdir -p /tmp/svgterm
+          (cd /tmp/svgterm && npm install --no-fund --no-audit svg-term-cli@2.1.1 >/dev/null)
+          /tmp/svgterm/node_modules/.bin/svg-term \
+            --in demo.cast --out demo.svg --window --no-cursor \
+            --term xresources --profile /tmp/sibilla.xrdb
+          test -s demo.svg || { echo "svg render produced no file"; exit 1; }
+          grep -q "0c1611" demo.svg || { echo "svg render lost the brand palette"; exit 1; }
       - name: Upload the demo recording
         uses: actions/upload-artifact@v4
         with:
@@ -1839,7 +2010,7 @@ jobs:
   upgrade-test:
     needs: lint
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: Install the published release, like a user did yesterday
@@ -1892,6 +2063,19 @@ jobs:
           # whose preinst installs the snap, and the runner cannot
           # reach the snap store; no SibillaOS system carries it
           sudo apt-mark hold firefox 2>/dev/null || true
+          # runner-only quirk: a freshly published Azure kernel adds
+          # ~290 MB to the upgrade and once ran the job into its
+          # 30-minute timeout on a slow mirror; no SibillaOS system
+          # runs the Azure kernel, and the promise under test is the
+          # llmd upgrade path, not Canonical's
+          sudo apt-mark hold linux-azure linux-image-azure linux-headers-azure \
+            linux-tools-azure linux-cloud-tools-azure 2>/dev/null || true
+          # runner-only quirk, third of the family: php8.5-fpm's
+          # postinst restarts its service over the system bus, and a
+          # systemd upgrade in the same transaction can leave the bus
+          # momentarily unreachable - exit 100 from a package no
+          # SibillaOS system carries
+          sudo apt-mark hold php8.5-fpm 2>/dev/null || true
           # the exact commands the README gives the user; `apt upgrade`
           # (not apt-get) installs the new dependencies a grown
           # metapackage brings in, e.g. llmd-mcp
@@ -1934,11 +2118,18 @@ jobs:
           path: inventory
       - name: Install pinned SBOM and scan tools
         run: |
+          # installers fetched from the PINNED TAGS, never a moving
+          # main: trivy's contrib/install.sh left main and the old
+          # curl|sh pipeline swallowed the 404 silently (sh on empty
+          # input exits 0), surfacing two steps later as command not
+          # found. Explicit binary checks make the install fail HERE.
           mkdir -p "$HOME/bin"
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/v1.46.0/install.sh \
             | sh -s -- -b "$HOME/bin" v1.46.0
-          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.72.0/contrib/install.sh \
             | sh -s -- -b "$HOME/bin" v0.72.0
+          "$HOME/bin/syft" version >/dev/null || { echo "syft install failed"; exit 1; }
+          "$HOME/bin/trivy" --version >/dev/null || { echo "trivy install failed"; exit 1; }
           echo "$HOME/bin" >> "$GITHUB_PATH"
       - name: Generate the SBOM of the llmd packages
         run: |

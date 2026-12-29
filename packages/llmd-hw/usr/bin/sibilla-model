@@ -30,6 +30,11 @@ usage: sibilla-model COMMAND
                  quantize the KV cache to q8_0 (flash attention
                  enabled with it): half the context memory for a
                  negligible quality cost. 'default' reverts to f16
+  parallel [N]   show or set how many requests the engine serves at
+                 once (ollama engine). The KV cache costs context x
+                 parallel, so the price of concurrency is stated
+                 rather than discovered. 'default' lets the engine
+                 size it from free memory
   context [N]    show or set the context window (ollama engine).
                  Left ungoverned, the engine sizes its KV cache from
                  visible memory, which on unified-memory machines
@@ -62,16 +67,43 @@ restart_engine() {
 }
 
 WARM_DROPIN=/etc/systemd/system/ollama.service.d/zz-warm.conf
+LLAMACPP_WARM_FLAG=/etc/llmd/llamacpp-warm
 CACHE_DROPIN=/etc/systemd/system/ollama.service.d/zz-cache.conf
+PARALLEL_DROPIN=/etc/systemd/system/ollama.service.d/zz-parallel.conf
 
 cmd_warm() {
   local want="${1:-}"
   if [[ -z "$want" ]]; then
-    if [[ -f "$WARM_DROPIN" ]]; then echo "warm: on (the served model stays resident)"; else echo "warm: off (the engine unloads after ~5m idle)"; fi
+    if [[ "$ENGINE" == "llamacpp" ]]; then
+      if [[ -f "$LLAMACPP_WARM_FLAG" ]]; then echo "warm: on (the default model loads at engine start)"; else echo "warm: off (staged models load on first request)"; fi
+    elif [[ -f "$WARM_DROPIN" ]]; then echo "warm: on (the served model stays resident)"; else echo "warm: off (the engine unloads after ~5m idle)"; fi
     return 0
   fi
   need_root
-  [[ "$ENGINE" == "ollama" ]] || { echo "warm is governed on the ollama engine; vllm is always resident" >&2; exit 1; }
+  # llamacpp (router mode): warm means the default model loads at
+  # engine start (preset load-on-startup) instead of on its first
+  # request; the oMLX model-pinning idea, mapped onto what the pinned
+  # router already offers
+  if [[ "$ENGINE" == "llamacpp" ]]; then
+    case "$want" in
+      on)
+        touch "$LLAMACPP_WARM_FLAG"
+        /usr/lib/llmd/llmd-llamacpp-presets
+        systemctl try-restart llamacpp.service 2>/dev/null || true
+        echo "warm on: the default model loads at engine start"
+        echo "(the trade: its RAM is taken from boot, requests or not)"
+        ;;
+      off)
+        rm -f "$LLAMACPP_WARM_FLAG"
+        /usr/lib/llmd/llmd-llamacpp-presets
+        echo "warm off: staged models load on their first request"
+        echo "(an already-loaded model stays until evicted)"
+        ;;
+      *) echo "usage: sibilla model warm on|off" >&2; exit 1 ;;
+    esac
+    return 0
+  fi
+  [[ "$ENGINE" == "ollama" ]] || { echo "warm is governed on the ollama and llamacpp engines; vllm is always resident" >&2; exit 1; }
   case "$want" in
     on)
       mkdir -p "$(dirname "$WARM_DROPIN")"
@@ -123,6 +155,40 @@ cmd_cache() {
       echo "cache back to f16 (flash attention back to the engine default)"
       ;;
     *) echo "usage: sibilla model cache q8|default" >&2; exit 1 ;;
+  esac
+}
+
+cmd_parallel() {
+  local want="${1:-}"
+  if [[ -z "$want" ]]; then
+    local v
+    v=$(sed -n 's/^Environment=OLLAMA_NUM_PARALLEL=//p' "$PARALLEL_DROPIN" 2>/dev/null | head -1)
+    if [[ -n "$v" ]]; then echo "parallel: $v (override: sibilla model parallel)"; else echo "parallel: engine default (sized from free memory)"; fi
+    return 0
+  fi
+  need_root
+  [[ "$ENGINE" == "ollama" ]] || { echo "parallelism is governed on the ollama engine" >&2; exit 1; }
+  case "$want" in
+    default)
+      rm -f "$PARALLEL_DROPIN"
+      restart_engine
+      echo "parallel back to the engine default"
+      ;;
+    *)
+      [[ "$want" =~ ^[0-9]+$ && "$want" -ge 1 && "$want" -le 64 ]] \
+        || { echo "usage: sibilla model parallel N|default (N between 1 and 64)" >&2; exit 1; }
+      mkdir -p "$(dirname "$PARALLEL_DROPIN")"
+      {
+        echo "# SibillaOS: request parallelism (sibilla model parallel)."
+        echo "# The KV cache costs context x parallel: raising this"
+        echo "# multiplies the context memory by the same factor."
+        echo "[Service]"
+        echo "Environment=OLLAMA_NUM_PARALLEL=$want"
+      } > "$PARALLEL_DROPIN"
+      restart_engine
+      echo "parallel: $want concurrent requests - the KV cache now costs"
+      echo "context x $want; revert with: sibilla model parallel default"
+      ;;
   esac
 }
 
@@ -284,6 +350,69 @@ cmd_use() {
       echo "LLMD_MODEL=$model" > /etc/llmd/vllm.env
       systemctl restart vllm.service
       ;;
+    llamacpp)
+      # the llamacpp engine serves catalog entries only: every file a
+      # model needs is listed in the entry's files[] with its pinned
+      # URL and sha256, recorded at review time. Anything that does
+      # not match is refused, same fail-closed stance as the ollama
+      # digest gate. This also covers sharded GGUFs and multimodal
+      # projectors, which registries cannot deliver in one pull.
+      local entry
+      entry=$(jq -c --arg id "${model%%:*}"         '[.models[] | select(.id == $id)][0] // empty' "$CATALOG")
+      # a sidecar model (reranker, guard) shares the binary but is
+      # never the chat model; its own enable command manages it
+      local lrole
+      lrole=$(echo "$entry" | jq -r '.role? // empty' 2>/dev/null)
+      if [[ -n "$lrole" ]]; then
+        echo "$model is the $lrole model and cannot be the served chat model." >&2
+        echo "its own command manages it (e.g. sudo sibilla $lrole enable)" >&2
+        exit 1
+      fi
+      if [[ -z "$entry" ]] || ! echo "$entry" | jq -e '.files? | length > 0' >/dev/null 2>&1; then
+        echo "the llamacpp engine serves catalog entries with a files list; $model has none" >&2
+        exit 1
+      fi
+      local dir name sha url dest tmp
+      dir="/var/lib/llmd/models/llamacpp/$(echo "${model%%:*}" | tr '/:' '__')"
+      mkdir -p "$dir"
+      while IFS=$'\t' read -r name sha url; do
+        dest="$dir/$name"
+        if [[ -f "$dest" ]] && echo "$sha  $dest" | sha256sum -c - >/dev/null 2>&1; then
+          echo "present and verified: $name"
+          continue
+        fi
+        echo "downloading: $name"
+        tmp="$dest.part"
+        curl -fL --retry 3 -o "$tmp" "$url"
+        if ! echo "$sha  $tmp" | sha256sum -c - >/dev/null 2>&1; then
+          rm -f "$tmp"
+          echo "REFUSING to serve $model: $name does not match the catalog digest" >&2
+          exit 1
+        fi
+        mv "$tmp" "$dest"
+        echo "verified: $name"
+      done < <(echo "$entry" | jq -r '.files[] | [.name, .sha256, .url] | @tsv')
+      # stage 4: the engine runs in router mode, so use is a staging
+      # operation. The preset file (generated from the signed catalog
+      # and the store) defines every served model by its catalog id;
+      # the env file carries only the operator knobs (MODELS_MAX,
+      # CTX_SIZE) and gates the unit, so it is created but never
+      # clobbered.
+      /usr/lib/llmd/llmd-llamacpp-presets
+      if [[ ! -f /etc/llmd/llamacpp.env ]]; then
+        {
+          echo "# llamacpp engine knobs (sibilla model use regenerates the"
+          echo "# preset file, not this one). MODELS_MAX=1 keeps one model"
+          echo "# resident at a time; raise it on a machine with the RAM."
+          echo "MODELS_MAX=1"
+        } > /etc/llmd/llamacpp.env
+      fi
+      # reset-failed first so a deliberate switch is never blocked by
+      # start-limit accounting from an earlier misconfiguration
+      systemctl reset-failed llamacpp.service 2>/dev/null || true
+      systemctl enable llamacpp.service >/dev/null 2>&1 || true
+      systemctl restart llamacpp.service
+      ;;
   esac
   echo "$model" > /etc/llmd/model
   echo "now serving: $model"
@@ -296,7 +425,8 @@ cmd_pull() {
   check_catalog
   local model="$1"
   [[ "$ENGINE" == "ollama" ]] || {
-    echo "pull supports the ollama engine; vllm downloads at container start" >&2
+    echo "pull supports the ollama engine; vllm downloads at container start," >&2
+    echo "the llamacpp engine downloads and verifies at: sibilla model use" >&2
     exit 1
   }
   check_ram_floor "$model"
@@ -407,6 +537,33 @@ cmd_info() {
     s_kv "catalog:" "not a catalog entry" "$(s_warn)"
   fi
 
+  if [[ "$ENGINE" == "llamacpp" ]]; then
+    s_rule
+    # llama-server publishes the GGUF metadata on /v1/models
+    local vm meta staged
+    vm=$(curl -s -m 10 http://127.0.0.1:8095/v1/models 2>/dev/null || true)
+    meta=$(echo "$vm" | jq -r --arg m "$model" '([.data[] | select(.id == $m)][0].meta) // empty' 2>/dev/null || true)
+    if [[ -z "$meta" || "$meta" == "null" ]]; then
+      staged=$(echo "$vm" | jq -r --arg m "$model" '[.data[]? | select(.id == $m)] | length' 2>/dev/null || echo 0)
+      if [[ "$staged" == "1" ]]; then
+        # router mode: a staged model loads on its first request and
+        # only then has an engine card - normal, not a fault
+        s_kv "engine:" "staged, not resident (loads on first request; the card appears once loaded)"
+      else
+        s_kv "engine:" "no card (not staged on the llamacpp engine: sibilla model use ID)" "$(s_warn)"
+      fi
+      return 0
+    fi
+    s_kv "params:"  "$(echo "$meta" | jq -r 'if .n_params then ((.n_params / 1e9 * 10 | floor) / 10 | tostring) + "B" else "-" end')"
+    s_kv "context:" "$(echo "$meta" | jq -r '.n_ctx_train // "-"') tokens (training limit)"
+    s_kv "vocab:"   "$(echo "$meta" | jq -r '.n_vocab // "-"')"
+    s_kv "size:"    "$(echo "$meta" | jq -r 'if .size then ((.size / 1e9 * 10 | floor) / 10 | tostring) + " GB on disk" else "-" end')"
+    local cctx
+    cctx=$(sed -n 's/^CTX_SIZE=//p' /etc/llmd/llamacpp.env 2>/dev/null | head -1)
+    s_kv "window:"  "${cctx:-8192 (appliance default)}"
+    return 0
+  fi
+
   if [[ "$ENGINE" == "vllm" ]]; then
     s_rule
     echo "engine vllm serves the model as published on Hugging Face;"
@@ -468,6 +625,15 @@ cmd_rm() {
       [[ -d "$dir" ]] || { echo "no local files for $model" >&2; exit 1; }
       rm -rf "$dir"
       ;;
+    llamacpp)
+      local dir
+      dir="/var/lib/llmd/models/llamacpp/$(echo "${model%%:*}" | tr '/:' '__')"
+      [[ -d "$dir" ]] || { echo "no local files for $model" >&2; exit 1; }
+      rm -rf "$dir"
+      # the router must stop advertising what is no longer staged
+      /usr/lib/llmd/llmd-llamacpp-presets
+      systemctl try-restart llamacpp.service 2>/dev/null || true
+      ;;
   esac
   echo "removed: $model"
 }
@@ -482,6 +648,19 @@ cmd_prune() {
         [[ -z "$m" || "$m" == "$CURRENT" ]] && continue
         ollama rm "$m" && removed=$((removed + 1))
       done < <(ollama list 2>/dev/null | tail -n +2 | awk '{print $1}')
+      ;;
+    llamacpp)
+      local keepdir
+      keepdir=$(echo "${CURRENT%%:*}" | tr '/:' '__')
+      local d
+      for d in /var/lib/llmd/models/llamacpp/*; do
+        [[ -e "$d" ]] || continue
+        [[ "$(basename "$d")" == "$keepdir" ]] && continue
+        rm -rf "$d"
+        removed=$((removed + 1))
+      done
+      /usr/lib/llmd/llmd-llamacpp-presets
+      systemctl try-restart llamacpp.service 2>/dev/null || true
       ;;
     vllm)
       local keep="models--${CURRENT//\//--}"
@@ -510,5 +689,6 @@ case "${1:-}" in
   context) shift; cmd_context "${1:-}" ;;
   warm)    shift; cmd_warm "${1:-}" ;;
   cache)   shift; cmd_cache "${1:-}" ;;
+  parallel) shift; cmd_parallel "${1:-}" ;;
   *)      usage ;;
 esac

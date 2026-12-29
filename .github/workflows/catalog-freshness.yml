@@ -1,0 +1,70 @@
+name: Catalog freshness
+
+# The monthly watch over the signed catalog: every pin is checked
+# against its source (HF LFS oids, ollama.com registry manifests,
+# repo availability, license tags). The workflow never modifies the
+# catalog and never signs anything - on drift it goes red and opens
+# or updates a single labeled issue with the report, and the decision
+# (re-pin after review, or remove the entry) stays with the
+# maintainer and the usual signing round. docs/supply-chain.md tells
+# the whole story.
+on:
+  schedule:
+    - cron: "17 5 3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  freshness:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify the catalog signature first
+        # a drift report over a tampered catalog would be noise: the
+        # same gate the build applies runs here
+        run: |
+          gpg --batch --yes --dearmor -o /tmp/sibilla-kr.gpg apt/sibillaos-archive-key.asc
+          gpgv --keyring /tmp/sibilla-kr.gpg catalog/models.json.asc catalog/models.json
+      - name: Check every pin against its source
+        id: check
+        run: |
+          set +e
+          bash tools/catalog-freshness.sh | tee report.txt
+          # $? after a pipeline is tee's exit code: the script's own
+          # verdict lives in PIPESTATUS[0]
+          echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Open or update the drift issue
+        if: steps.check.outputs.rc != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create catalog-drift --color D93F0B \
+            --description "The signed catalog no longer matches its sources" 2>/dev/null || true
+          {
+            echo "The monthly freshness run found the signed catalog out of"
+            echo "step with its sources. Nothing was changed: review each line,"
+            echo "then either re-pin in your clone (tools/update-digests.sh or a"
+            echo "jq edit, followed by the signing round) or remove the entry."
+            echo "Machines in the field are already protected: a mismatched"
+            echo "artifact is refused at sibilla model use."
+            echo
+            echo '```'
+            cat report.txt
+            echo '```'
+          } > body.md
+          existing=$(gh issue list --label catalog-drift --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh issue create --label catalog-drift \
+              --title "Catalog drift: pins no longer match their sources" \
+              --body-file body.md
+          fi
+          echo "drift found; the run goes red so the schedule shows it"
+          exit 1

@@ -69,7 +69,10 @@ jobs:
         # repository gets: the site goes to the root, the repo keeps
         # its /apt/ path untouched (installed systems depend on it)
         run: |
-          pip install --quiet mkdocs-material==9.7.7
+          # the theme is pinned but pygments can resolve to the runner's
+          # older system copy, which pymdownx refuses; install it
+          # explicitly so the user site always wins
+          pip install --quiet mkdocs-material==9.7.7 "pygments>=2.20"
           python3 -m mkdocs build --strict -d pages-site
           cp -a apt-site/apt pages-site/apt
           test -f pages-site/apt/sibillaos-archive-key.asc
