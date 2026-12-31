@@ -1406,6 +1406,10 @@ jobs:
           [ "$r" = "400 nothing_to_classify" ] || { echo "empty text was not refused ($r)"; RC=1; }
           r=$(gprobe "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}], \"Messages\": [{\"role\": \"user\", \"content\": \"$BAD\"}], \"max_tokens\": 60}")
           [ "$r" = "400 bad_request" ] || { echo "case-colliding keys were not refused ($r)"; RC=1; }
+          # Unicode folding: Go reads a long-s "me\u017f\u017fages" key
+          # as "messages", so the proxy must fold as wide as Go does
+          r=$(gprobe "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}], \"me\u017f\u017fages\": [{\"role\": \"user\", \"content\": \"$BAD\"}], \"max_tokens\": 60}")
+          [ "$r" = "400 bad_request" ] || { echo "unicode-folded key bypassed the guard ($r)"; RC=1; }
           echo "bypass probes all refused"
           # disable restores the straight path
           sudo sibilla guard disable

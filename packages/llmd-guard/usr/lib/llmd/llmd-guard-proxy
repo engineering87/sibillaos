@@ -55,7 +55,10 @@ def strict_pairs(pairs):
     seen = set()
     out = {}
     for key, value in pairs:
-        folded = key.lower() if isinstance(key, str) else key
+        # casefold, not lower: Go folds Unicode-wide (a long-s key
+        # "me\u017f\u017fages" IS "messages" to the engine), so the
+        # collision check must fold just as wide
+        folded = key.casefold() if isinstance(key, str) else key
         if folded in seen:
             raise ValueError("ambiguous duplicate key: %r" % key)
         seen.add(folded)
@@ -69,7 +72,7 @@ def ci_get(obj, name):
     key can match; reading it the way Go would keeps this proxy and
     the engine looking at the same field."""
     for key, value in obj.items():
-        if isinstance(key, str) and key.lower() == name:
+        if isinstance(key, str) and key.casefold() == name:
             return value
     return None
 
@@ -192,8 +195,11 @@ class Handler(BaseHTTPRequestHandler):
                 "guard disable" % exc.__class__.__name__,
                 "guard_unavailable")
             return
-        blocked = safety == "Unsafe" or (
-            safety == "Controversial" and BLOCK_CONTROVERSIAL)
+        # default deny: only the verdicts this proxy recognizes may
+        # pass. A lowercase "unsafe", a truncated answer or any future
+        # format change blocks instead of slipping through.
+        blocked = safety != "Safe" and (
+            safety != "Controversial" or BLOCK_CONTROVERSIAL)
         if blocked:
             sys.stderr.write(
                 "blocked: safety=%s categories=%s\n" % (safety, categories))

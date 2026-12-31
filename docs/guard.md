@@ -67,11 +67,14 @@ us: if the verdict model does not answer, the request does not pass
 (the error says so, and how to disable); a request with no
 classifiable text is refused with 400 `nothing_to_classify`, not
 waved through; JSON bodies with duplicate or case-colliding keys
-(`messages` next to `Messages`) are refused with 400, because Go's
+(`messages` next to `Messages`, Unicode folding included - a long-s
+`me&#383;&#383;ages` is `messages` to Go) are refused with 400, because Go's
 JSON decoder matches field names case-insensitively while Python's
 does not, and the engine must never read a message the guard did not
-see; and the engine receives the re-serialized body the guard
-screened, never the raw bytes. The verdict covers the text of every
+see; the engine receives the re-serialized body the guard screened,
+never the raw bytes; and the verdict is default-deny: only a
+recognized `Safe` (or `Controversial` outside strict mode) forwards,
+any other or malformed answer blocks. The verdict covers the text of every
 message, whatever its role; images in vision requests are not
 classified.
 
