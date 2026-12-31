@@ -11,7 +11,7 @@ DIST="$DIR/dist"
 # because 0.2.0 << 0.12 is true in dpkg ordering. The tilde keeps a
 # dev build below the real 0.12.0 tag. Bump this with each release
 # branch (docs/releasing.md step 9).
-VERSION="${LLMD_VERSION:-0.12.0~dev}"
+VERSION="${LLMD_VERSION:-0.13.0~dev}"
 LLMFIT_VERSION="0.9.36"
 mkdir -p "$DIST"
 
