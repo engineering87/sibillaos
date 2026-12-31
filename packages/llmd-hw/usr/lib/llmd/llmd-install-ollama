@@ -25,7 +25,8 @@ set -euo pipefail
 
 OLLAMA_VERSION="${OLLAMA_VERSION:-0.40.19}"
 BASE_URL="https://github.com/ollama/ollama/releases/download/v${OLLAMA_VERSION}"
-INSTALL_DIR=/usr/local
+# env-overridable for tests only, like the preset generator's paths
+INSTALL_DIR="${LLMD_OLLAMA_PREFIX:-/usr/local}"
 
 # Digests from the release's own sha256sum.txt asset:
 # github.com/ollama/ollama/releases/tag/v0.40.19
@@ -62,7 +63,7 @@ WORK=$(mktemp -d /var/tmp/llmd-ollama.XXXXXX)
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
-fetch_verify_extract() {
+fetch_verify() {
   local name="$1" sha="$2" ok=0
   # three honest attempts: a mid-download TCP reset once corrupted a
   # tarball and failed a whole image bake
@@ -77,8 +78,11 @@ fetch_verify_extract() {
   [[ "$ok" -eq 1 ]] || { echo "download of $name failed after 3 attempts" >&2; exit 1; }
   echo "$sha  $WORK/$name" | sha256sum -c - >/dev/null \
     || { echo "sha256 mismatch for $name; refusing to install" >&2; exit 1; }
-  tar --zstd -xf "$WORK/$name" -C "$INSTALL_DIR"
-  rm -f "$WORK/$name"
+}
+
+extract() {
+  tar --zstd -xf "$WORK/$1" -C "$INSTALL_DIR"
+  rm -f "$WORK/$1"
 }
 
 amd_gpu_present() {
@@ -86,6 +90,31 @@ amd_gpu_present() {
     && lspci -d '1002:' 2>/dev/null | grep -qi 'VGA\|Display\|3D'
 }
 
+# the ROCm runtime rides along only where an AMD GPU is visible; GPU-less
+# bake VMs skip it and llmd-firstboot completes it on the real hardware
+WANT_ROCM=0
+if [[ "$ARCH" == "amd64" ]] && amd_gpu_present; then
+  WANT_ROCM=1
+fi
+if [[ "$ROCM_ONLY" -eq 1 && "$WANT_ROCM" -eq 0 ]]; then
+  echo "no AMD GPU visible; nothing to do" >&2
+  exit 0
+fi
+
+# Phase 1: download and verify EVERYTHING before touching the live
+# install. Removing the old version first would leave a broken machine
+# behind a failed download; nothing below this block can fail for
+# network reasons.
+if [[ "$ROCM_ONLY" -eq 0 ]]; then
+  echo "downloading ollama ${OLLAMA_VERSION}"
+  fetch_verify "ollama-linux-${ARCH}.tar.zst" "$SHA_BASE"
+fi
+if [[ "$WANT_ROCM" -eq 1 ]]; then
+  echo "AMD GPU present: downloading the ROCm runtime"
+  fetch_verify "ollama-linux-amd64-rocm.tar.zst" "$SHA_AMD64_ROCM"
+fi
+
+# Phase 2: everything verified on disk, now install
 if [[ "$ROCM_ONLY" -eq 0 ]]; then
   if [[ -d "$INSTALL_DIR/lib/ollama" ]]; then
     echo "cleaning up old version at $INSTALL_DIR/lib/ollama"
@@ -93,17 +122,10 @@ if [[ "$ROCM_ONLY" -eq 0 ]]; then
   fi
   install -o0 -g0 -m755 -d "$INSTALL_DIR/bin" "$INSTALL_DIR/lib/ollama"
   echo "installing ollama ${OLLAMA_VERSION} (verified) to $INSTALL_DIR"
-  fetch_verify_extract "ollama-linux-${ARCH}.tar.zst" "$SHA_BASE"
+  extract "ollama-linux-${ARCH}.tar.zst"
 fi
-
-# the ROCm runtime rides along only where an AMD GPU is visible; GPU-less
-# bake VMs skip it and llmd-firstboot completes it on the real hardware
-if [[ "$ARCH" == "amd64" ]] && amd_gpu_present; then
-  echo "AMD GPU present: adding the ROCm runtime"
-  fetch_verify_extract "ollama-linux-amd64-rocm.tar.zst" "$SHA_AMD64_ROCM"
-elif [[ "$ROCM_ONLY" -eq 1 ]]; then
-  echo "no AMD GPU visible; nothing to do" >&2
-  exit 0
+if [[ "$WANT_ROCM" -eq 1 ]]; then
+  extract "ollama-linux-amd64-rocm.tar.zst"
 fi
 
 if ! id ollama >/dev/null 2>&1; then

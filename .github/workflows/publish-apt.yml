@@ -99,6 +99,12 @@ jobs:
         # repository gets: the site goes to the root, the repo keeps
         # its /apt/ path untouched (installed systems depend on it)
         run: |
+          # the docs artifact comes from the job that runs pip, so treat
+          # it as hostile under /apt/: cp -a into an existing directory
+          # MERGES instead of replacing, and a planted apt/ in the
+          # artifact would ship a counterfeit archive key. Clear the
+          # path first so /apt/ only ever contains what this job signed.
+          rm -rf pages-site/apt
           cp -a apt-site/apt pages-site/apt
           test -f pages-site/apt/sibillaos-archive-key.asc
           test -f pages-site/index.html
