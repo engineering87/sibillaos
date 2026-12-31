@@ -74,9 +74,13 @@ does not, and the engine must never read a message the guard did not
 see; the engine receives the re-serialized body the guard screened,
 never the raw bytes; and the verdict is default-deny: only a
 recognized `Safe` (or `Controversial` outside strict mode) forwards,
-any other or malformed answer blocks. The verdict covers the text of every
-message, whatever its role; images in vision requests are not
-classified.
+any other or malformed answer blocks. The verdict covers the text of
+every message, whatever its role; a content part of a type the guard
+does not recognize (vLLM also reads `input_text`, `output_text`,
+`thinking` and bare strings as text) is refused rather than skipped;
+images in vision requests are not classified, and neither is text
+inside `tools` or `tool_calls` - tool definitions do not pass the
+verdict.
 
 The guard covers the gateway, and only the gateway. Open WebUI talks
 to the engine directly on loopback, so chats through the WebUI do NOT

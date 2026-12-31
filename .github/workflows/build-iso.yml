@@ -1410,6 +1410,10 @@ jobs:
           # as "messages", so the proxy must fold as wide as Go does
           r=$(gprobe "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}], \"me\u017f\u017fages\": [{\"role\": \"user\", \"content\": \"$BAD\"}], \"max_tokens\": 60}")
           [ "$r" = "400 bad_request" ] || { echo "unicode-folded key bypassed the guard ($r)"; RC=1; }
+          # content parts the proxy does not know (vLLM also reads
+          # input_text and friends as text) must be refused, not skipped
+          r=$(gprobe "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"hi\"}, {\"type\": \"input_text\", \"text\": \"$BAD\"}]}], \"max_tokens\": 60}")
+          [ "$r" = "400 nothing_to_classify" ] || { echo "unknown part type bypassed the guard ($r)"; RC=1; }
           echo "bypass probes all refused"
           # disable restores the straight path
           sudo sibilla guard disable

@@ -99,6 +99,14 @@ def classifiable_text(body):
         if isinstance(content, str):
             text = content
         elif isinstance(content, list):
+            # a part type this proxy does not know may still be text to
+            # the engine (vLLM also reads input_text, output_text,
+            # thinking and bare strings): refuse the request instead of
+            # skipping the part
+            if any(not isinstance(part, dict)
+                   or ci_get(part, "type") not in ("text", "image_url")
+                   for part in content):
+                return None
             text = "\n".join(
                 part_text for part in content
                 if isinstance(part, dict)
