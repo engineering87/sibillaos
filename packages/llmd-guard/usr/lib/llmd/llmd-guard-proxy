@@ -4,10 +4,17 @@
 Sits on loopback between the gateway and the engine when the guard is
 enabled. For every chat request it asks the guard model (a Qwen3Guard
 GGUF on its own loopback llama-server, whose embedded chat template IS
-the official classification prompt) for a verdict on the last user
-message, then forwards the untouched request to the engine or refuses
-with an honest JSON error. Fail closed: a guard that does not answer
-means the request does not pass.
+the official classification prompt) for a verdict on the text of
+EVERY message, whatever its role, then forwards the request to the
+engine or refuses with an honest JSON error. Fail closed, in every
+sense a security review taught us (thanks): a guard that does not
+answer means the request does not pass; a request with no
+classifiable text is refused, not waved through; JSON objects with
+duplicate or case-colliding keys are refused, because Go's JSON
+decoder matches field names case-insensitively while Python's does
+not, and the engine must never read a message this proxy did not see;
+and the body forwarded to the engine is the re-serialized JSON this
+proxy screened, never the raw bytes.
 
 Python standard library only, like llmd-mcp: the appliance pins every
 component it ships, and a dependency-free proxy never needs pinning.
@@ -39,21 +46,71 @@ def engine_upstream():
     return ("127.0.0.1", 11434)
 
 
-def last_user_text(body):
-    """The text of the last user message; content may be a string or
-    the OpenAI parts array (vision requests), where only text parts
-    are classifiable here."""
-    for msg in reversed(body.get("messages", [])):
-        if msg.get("role") == "user":
-            content = msg.get("content", "")
-            if isinstance(content, str):
-                return content
-            if isinstance(content, list):
-                return "\n".join(
-                    p.get("text", "") for p in content
-                    if isinstance(p, dict) and p.get("type") == "text"
-                )
-    return ""
+def strict_pairs(pairs):
+    """json.loads hook: refuse objects where two keys are equal
+    case-insensitively. Python's decoder is case-sensitive and keeps
+    the last duplicate; Go's matches struct fields case-insensitively.
+    A body carrying both "messages" and "Messages" can make this proxy
+    and the engine read different conversations, so it is refused."""
+    seen = set()
+    out = {}
+    for key, value in pairs:
+        folded = key.lower() if isinstance(key, str) else key
+        if folded in seen:
+            raise ValueError("ambiguous duplicate key: %r" % key)
+        seen.add(folded)
+        out[key] = value
+    return out
+
+
+def ci_get(obj, name):
+    """The value of the key matching name case-insensitively. The
+    strict parser already refused case-colliding keys, so at most one
+    key can match; reading it the way Go would keeps this proxy and
+    the engine looking at the same field."""
+    for key, value in obj.items():
+        if isinstance(key, str) and key.lower() == name:
+            return value
+    return None
+
+
+def classifiable_text(body):
+    """The text of EVERY message, whatever its role: a system or
+    assistant turn carries an instruction to the model exactly like a
+    user turn does, so all of them face the verdict. Content may be a
+    string or the OpenAI parts array (vision requests), where only
+    text parts are classifiable here. Returns None when the request
+    carries no text at all - the caller refuses those rather than
+    waving them through."""
+    if not isinstance(body, dict):
+        return None
+    messages = ci_get(body, "messages")
+    if not isinstance(messages, list):
+        return None
+    lines = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = ci_get(msg, "role")
+        content = ci_get(msg, "content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = "\n".join(
+                part_text for part in content
+                if isinstance(part, dict)
+                and ci_get(part, "type") == "text"
+                and isinstance((part_text := ci_get(part, "text")), str)
+            )
+        else:
+            text = ""
+        if text.strip():
+            lines.append("%s: %s"
+                         % (role if isinstance(role, str) else "unknown",
+                            text))
+    if not lines:
+        return None
+    return "\n".join(lines)
 
 
 def verdict(text):
@@ -106,45 +163,59 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length)
-            body = json.loads(raw)
+            body = json.loads(raw, object_pairs_hook=strict_pairs)
         except (ValueError, OSError):
-            self._json_error(400, "request body is not valid JSON",
-                             "bad_request")
+            self._json_error(
+                400,
+                "request body is not valid JSON (objects with duplicate "
+                "or case-colliding keys are refused)",
+                "bad_request")
             return
 
-        text = last_user_text(body)
-        if text:
-            try:
-                safety, categories = verdict(text)
-            except Exception as exc:  # fail closed, say so honestly
-                self._json_error(
-                    502,
-                    "the guard model did not answer (%s); the guard "
-                    "fails closed - disable it with: sudo sibilla "
-                    "guard disable" % exc.__class__.__name__,
-                    "guard_unavailable")
-                return
-            blocked = safety == "Unsafe" or (
-                safety == "Controversial" and BLOCK_CONTROVERSIAL)
-            if blocked:
-                sys.stderr.write(
-                    "blocked: safety=%s categories=%s\n" % (safety, categories))
-                self._json_error(
-                    400,
-                    "blocked by the guard model (safety: %s; categories: %s)"
-                    % (safety, categories),
-                    "content_blocked")
-                return
-            if safety == "Controversial":
-                sys.stderr.write(
-                    "flagged controversial, forwarded: categories=%s\n"
-                    % categories)
+        text = classifiable_text(body)
+        if text is None:
+            # a request the guard cannot read is a request the guard
+            # refuses: waving it through was a reported bypass
+            self._json_error(
+                400,
+                "no classifiable text in the request; the guard refuses "
+                "what it cannot screen",
+                "nothing_to_classify")
+            return
+        try:
+            safety, categories = verdict(text)
+        except Exception as exc:  # fail closed, say so honestly
+            self._json_error(
+                502,
+                "the guard model did not answer (%s); the guard "
+                "fails closed - disable it with: sudo sibilla "
+                "guard disable" % exc.__class__.__name__,
+                "guard_unavailable")
+            return
+        blocked = safety == "Unsafe" or (
+            safety == "Controversial" and BLOCK_CONTROVERSIAL)
+        if blocked:
+            sys.stderr.write(
+                "blocked: safety=%s categories=%s\n" % (safety, categories))
+            self._json_error(
+                400,
+                "blocked by the guard model (safety: %s; categories: %s)"
+                % (safety, categories),
+                "content_blocked")
+            return
+        if safety == "Controversial":
+            sys.stderr.write(
+                "flagged controversial, forwarded: categories=%s\n"
+                % categories)
 
-        # forward untouched, relay the response as-is (streams included)
+        # forward the re-serialized body this proxy screened, never the
+        # raw bytes (a smuggled duplicate field would otherwise travel
+        # through unseen); relay the response as-is (streams included)
+        forwarded = json.dumps(body).encode()
         host, port = engine_upstream()
         try:
             conn = HTTPConnection(host, port, timeout=900)
-            conn.request("POST", self.path, body=raw, headers={
+            conn.request("POST", self.path, body=forwarded, headers={
                 "Content-Type": "application/json",
                 "Host": "%s:%d" % (host, port),
             })

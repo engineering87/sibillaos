@@ -12,9 +12,9 @@ $ sudo sibilla guard enable
 downloads Qwen3Guard-Gen-0.6B (Apache-2.0, ~805 MB, digest-verified
 against the signed catalog, fail closed) and routes
 `/v1/chat/completions` through a loopback guard stage. For every
-request, the last user message is classified by the verdict model;
-requests judged Unsafe are refused with an explicit, machine-readable
-error:
+request, the text of every message - system, user, assistant, tool -
+is classified by the verdict model; requests judged Unsafe are
+refused with an explicit, machine-readable error:
 
 ```json
 {"error": {"message": "blocked by the guard model (safety: Unsafe; categories: Violent.)",
@@ -62,10 +62,23 @@ catch-all engine route, and a live install refuses `/api/pull`,
 
 ## The honest edges
 
-The guard fails closed: if the verdict model does not answer, the
-request does not pass (the error says so, and how to disable). The
-verdict covers the text of the last user message; images in vision
-requests are not classified. A 0.6B classifier is a filter, not a
+The guard fails closed, in every sense a second review round taught
+us: if the verdict model does not answer, the request does not pass
+(the error says so, and how to disable); a request with no
+classifiable text is refused with 400 `nothing_to_classify`, not
+waved through; JSON bodies with duplicate or case-colliding keys
+(`messages` next to `Messages`) are refused with 400, because Go's
+JSON decoder matches field names case-insensitively while Python's
+does not, and the engine must never read a message the guard did not
+see; and the engine receives the re-serialized body the guard
+screened, never the raw bytes. The verdict covers the text of every
+message, whatever its role; images in vision requests are not
+classified.
+
+The guard covers the gateway, and only the gateway. Open WebUI talks
+to the engine directly on loopback, so chats through the WebUI do NOT
+pass the guard: it screens the API surface you hand keys out for, not
+the local operator's own browser. A 0.6B classifier is a filter, not a
 guarantee: pair it with `sibilla doctor --redteam` to see how your
 configuration actually behaves under adversarial prompts. And as
 always, every verdict happens on loopback: nothing leaves the
