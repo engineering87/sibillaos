@@ -12,8 +12,33 @@ permissions:
   contents: read
 
 jobs:
+  # The docs build runs pip, and pip runs arbitrary third-party code.
+  # It therefore lives in its own job with NO access to the signing
+  # secret: a compromised PyPI dependency here can at worst tamper
+  # with the docs artifact, never read the key. The signing job below
+  # installs nothing from language package managers.
+  build-docs:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the documentation site
+        run: |
+          # the theme is pinned but pygments can resolve to the runner's
+          # older system copy, which pymdownx refuses; install it
+          # explicitly so the user site always wins
+          pip install --quiet mkdocs-material==9.7.7 "pygments>=2.20"
+          python3 -m mkdocs build --strict -d pages-site
+          test -f pages-site/index.html
+      - name: Upload the docs site
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-site
+          path: pages-site
+          retention-days: 1
+
   build-repo:
     runs-on: ubuntu-26.04
+    needs: build-docs
     steps:
       - uses: actions/checkout@v5
       - name: Import or generate the signing key
@@ -64,16 +89,16 @@ jobs:
           # a simulated install must resolve our packages from the repo
           apt-get install -s llmd-hw llmd-gateway llmd-firstboot \
             | grep -E "^Inst llmd-" || { echo "packages not installable from the repo"; exit 1; }
-      - name: Build the documentation site
+      - name: Fetch the docs site built in the secretless job
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-site
+          path: pages-site
+      - name: Assemble the Pages site
         # the docs site and the APT repo share the one Pages site this
         # repository gets: the site goes to the root, the repo keeps
         # its /apt/ path untouched (installed systems depend on it)
         run: |
-          # the theme is pinned but pygments can resolve to the runner's
-          # older system copy, which pymdownx refuses; install it
-          # explicitly so the user site always wins
-          pip install --quiet mkdocs-material==9.7.7 "pygments>=2.20"
-          python3 -m mkdocs build --strict -d pages-site
           cp -a apt-site/apt pages-site/apt
           test -f pages-site/apt/sibillaos-archive-key.asc
           test -f pages-site/index.html

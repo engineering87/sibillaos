@@ -108,7 +108,9 @@ SRC
 # curl is a real runtime dependency (llmd-firstboot waits on the engine
 # API, sibilla-status probes the gateway); it was inherited from the
 # base images so far, but a dependency that works by luck is a bug
-build_pkg llmd-hw            "Hardware detection and engine selection for SibillaOS" "pciutils, jq, curl"
+# zstd: llmd-install-ollama extracts the upstream .tar.zst release
+# assets after verifying their recorded sha256
+build_pkg llmd-hw            "Hardware detection and engine selection for SibillaOS" "pciutils, jq, curl, zstd"
 build_pkg llmd-engine-ollama "Hardened systemd drop-in for Ollama"                    "systemd"
 build_pkg llmd-engine-vllm   "vLLM OCI container (podman Quadlet)"                    "podman (>= 4.4)"
 build_pkg llmd-gateway       "Unified OpenAI-compatible gateway (Caddy)"              "caddy"

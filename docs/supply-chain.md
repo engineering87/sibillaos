@@ -88,6 +88,38 @@ pins, then the usual signing round with the project key), or remove
 the entry. The same tool runs locally as `bash
 tools/catalog-freshness.sh` from any checkout.
 
+## Verified engine install
+
+The inference engine used to be the one unverified download in the
+whole chain: `curl ollama.com/install.sh | sh` fetches a script that
+changes without notice, from an endpoint that publishes no digests,
+and the script in turn streams a tarball straight into /usr/local.
+Pinning `OLLAMA_VERSION` chose which tarball to ask for, but nothing
+checked what actually arrived.
+
+Since v0.13 every install path (ISO, cloud image bake, first boot
+ROCm completion, `sibilla setup`) runs
+`/usr/lib/llmd/llmd-install-ollama` instead. The helper downloads the
+pinned release tarballs from the GitHub release assets for the tag,
+which are immutable and ship a `sha256sum.txt`, verifies each file
+against the digest recorded in the helper itself, and only then
+extracts. A version with no recorded digests is refused rather than
+installed blind, so bumping the engine pin now means bumping its
+digests in the same commit. The helper writes the same systemd unit
+the upstream installer wrote, so the hardening drop-ins keep applying
+unchanged. NVIDIA drivers are unaffected: they come from the Ubuntu
+restricted component via the installer, as before.
+
+## The signing key and third-party code
+
+The APT repository signing key enters CI in exactly one job of
+publish-apt, and that job installs nothing from language package
+managers: no pip, no npm, only verified-by-digest downloads performed
+by the build scripts themselves. The docs site build, which needs
+pip, runs in a separate job with no access to secrets and hands its
+output over as an artifact. A compromised PyPI dependency can at
+worst tamper with the docs it builds; it cannot read the key.
+
 ## Source availability
 
 SibillaOS images redistribute unmodified Ubuntu packages: their exact

@@ -53,23 +53,14 @@ echo "engine: $engine"
 # 2. Install the engine if it is not already present. Only ollama is
 # installed here; vLLM runs as a container brought up by its unit.
 if [[ "$engine" == "ollama" ]] && ! command -v ollama >/dev/null 2>&1; then
-  echo "installing ollama (pinned $OLLAMA_VERSION)"
+  echo "installing ollama (pinned $OLLAMA_VERSION, verified)"
   # remember that WE installed it: sibilla remove only uninstalls
   # ollama when this marker exists, a pre-existing ollama is not ours
   mkdir -p /var/lib/llmd
   touch /var/lib/llmd/setup-installed-ollama
-  # the installer streams a large tarball; a mid-download TCP reset
-  # must not kill the whole setup, so give it three honest attempts
-  ok=0
-  for _ in 1 2 3; do
-    if curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION="$OLLAMA_VERSION" sh; then
-      ok=1
-      break
-    fi
-    echo "ollama install failed, retrying in 15s"
-    sleep 15
-  done
-  [[ "$ok" -eq 1 ]] || { echo "ollama install failed after 3 attempts" >&2; exit 1; }
+  # download retries and fail-closed sha256 verification live inside
+  # the helper; its digest table is the single place the pin bumps
+  OLLAMA_VERSION="$OLLAMA_VERSION" /usr/lib/llmd/llmd-install-ollama
 fi
 
 # 3. Model: honor --model, else keep an existing pick, else select one
