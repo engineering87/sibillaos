@@ -153,16 +153,31 @@ jobs:
           awk '/route \{/{r=1} /respond @unauthorized/{if(r)a=NR} /reverse_proxy \/v1\/rerank/{k=NR}
                END{exit !(a && k && k > a)}' "$LLMD_CADDYFILE" \
             || { echo "rerank route is not behind the 401"; exit 1; }
-          # the guard route must sit behind the 401 AND before the
-          # engine proxy, or it screens nothing
+          # the gateway serves an allowlist, not the whole engine: the
+          # three engine routes must render, the 403 fallback must be
+          # present, and no catch-all engine proxy may exist (it was
+          # the hole that exposed /api/pull, /api/delete and the
+          # unscreened generation endpoints to any API key)
+          grep -q "reverse_proxy /v1/chat/completions 127.0.0.1:11434" "$LLMD_CADDYFILE"
+          grep -q "reverse_proxy /v1/models 127.0.0.1:11434" "$LLMD_CADDYFILE"
+          grep -q "reverse_proxy /v1/embeddings 127.0.0.1:11434" "$LLMD_CADDYFILE"
+          grep -q "endpoint_not_allowed" "$LLMD_CADDYFILE"
+          if grep -q "reverse_proxy 127.0.0.1:11434" "$LLMD_CADDYFILE"; then
+            echo "a catch-all engine proxy rendered; the allowlist is broken"; exit 1
+          fi
+          # the guard route must sit behind the 401 AND replace the
+          # engine's chat route entirely, or it screens nothing
           echo on > "$LLMD_GUARD_FILE"
           bash packages/llmd-gateway/usr/lib/llmd/llmd-gateway-render
           caddy validate --adapter caddyfile --config "$LLMD_CADDYFILE"
           grep -q "reverse_proxy /v1/chat/completions 127.0.0.1:8093" "$LLMD_CADDYFILE"
+          if grep -q "reverse_proxy /v1/chat/completions 127.0.0.1:11434" "$LLMD_CADDYFILE"; then
+            echo "guard on but a direct engine chat route rendered: bypass"; exit 1
+          fi
           awk '/respond @unauthorized/{a=NR} /reverse_proxy \/v1\/chat\/completions 127.0.0.1:8093/{g=NR}
-               /reverse_proxy 127.0.0.1:11434/{e=NR}
-               END{exit !(a && g && e && g > a && g < e)}' "$LLMD_CADDYFILE" \
-            || { echo "guard route is not between the 401 and the engine proxy"; exit 1; }
+               /endpoint_not_allowed/{f=NR}
+               END{exit !(a && g && f && g > a && g < f)}' "$LLMD_CADDYFILE" \
+            || { echo "guard route is not between the 401 and the 403 fallback"; exit 1; }
           echo off > "$LLMD_GUARD_FILE"
           # WebUI front block: absent when disabled, direct when OIDC
           # is off, through oauth2-proxy when on
@@ -654,6 +669,18 @@ jobs:
                 $SSH "sibilla-model status" | grep -q "$MODEL" || { echo "sibilla-model does not report the served model"; RC=1; }
                 echo "--- sibilla-model list ---"
                 $SSH "sibilla-model list" || true
+                # the allowlist: the engine's native API and the legacy
+                # completions endpoint must be refused even WITH a valid
+                # key - an API key is a client, not a model admin
+                for path in api/tags api/pull api/delete v1/completions; do
+                  code=$(curl -s -o /dev/null -w '%{http_code}' \
+                    -H "Authorization: Bearer $KEY" \
+                    "http://127.0.0.1:8080/$path" || true)
+                  if [ "$code" != "403" ]; then
+                    echo "/$path answered $code with a valid key, expected 403"; RC=1
+                  fi
+                done
+                echo "non-allowlisted paths refused with 403"
                 # TLS path: switch the gateway to https with the local CA
                 # and require a 401 with the right SNI
                 echo "--- sibilla-tls check ---"

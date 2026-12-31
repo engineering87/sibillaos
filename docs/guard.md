@@ -22,8 +22,12 @@ error:
 ```
 
 Everything else reaches the engine untouched - same body, streaming
-included - and every other endpoint (embeddings, rerank, audio) keeps
-its straight path. Requests judged Controversial are forwarded and
+included - and every other exposed endpoint (embeddings, rerank,
+audio) keeps its straight path. The guard cannot be sidestepped by
+asking another door: chat is the only generation endpoint the
+gateway exposes at all, so there is no unscreened `/v1/completions`
+or native `/api/generate` to fall back to (see the allowlist note
+below). Requests judged Controversial are forwarded and
 logged; set `LLMD_GUARD_STRICT=1` on `llmd-guard-proxy.service` to
 block them too.
 
@@ -36,6 +40,25 @@ a dependency-free Python stdlib proxy that asks it for the verdict
 and forwards or refuses. The official Qwen3Guard safety template
 travels inside the GGUF itself, so the verdict prompt is the vendor's
 own, not ours.
+
+## The gateway is an allowlist
+
+A security review of v0.12 found that the gateway proxied every
+authenticated path straight to the engine: `/v1/completions`,
+`/v1/responses` and the engine's native `/api/chat` and
+`/api/generate` reached the model unscreened while the guard watched
+only `/v1/chat/completions`, and any API key could call `/api/pull`
+and `/api/delete` - download or remove models. Since then the gateway
+exposes exactly the surface the appliance promises -
+`/v1/chat/completions`, `/v1/models`, `/v1/embeddings`, plus the
+routes you enable (audio, rerank, MCP, metrics) - and answers 403
+with a machine-readable `endpoint_not_allowed` error on everything
+else. The engine's native API stays loopback-only: an API key
+authenticates a client of the appliance, it does not make anyone a
+model admin. Model management belongs to `sibilla model` on the
+machine. CI asserts both halves: the rendered config contains no
+catch-all engine route, and a live install refuses `/api/pull`,
+`/api/delete`, `/api/tags` and `/v1/completions` with a valid key.
 
 ## The honest edges
 

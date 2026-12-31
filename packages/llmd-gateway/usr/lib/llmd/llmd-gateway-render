@@ -126,16 +126,36 @@ BLOCK
   fi
   if [[ "$guard" == "on" ]]; then
     # the guard proxy (llmd-guard-proxy.service) takes the chat route
-    # BEFORE the engine: the verdict model screens the last user
+    # INSTEAD of the engine: the verdict model screens the last user
     # message and the request reaches the engine untouched or not at
-    # all; every other path keeps the straight engine proxy below
+    # all. The allowlist below is what makes this airtight: with a
+    # catch-all proxy, /v1/completions or the engine's native
+    # /api/generate would have reached the engine unscreened.
     echo "		reverse_proxy /v1/chat/completions 127.0.0.1:8093"
+  else
+    engine_route /v1/chat/completions
   fi
+  # The engine sees only the surface the appliance promises. The
+  # engine's native management and generation API (/api/pull,
+  # /api/delete, /api/generate, /api/chat, ...) and the legacy
+  # /v1/completions stay loopback-only: an API key authenticates a
+  # CLIENT of the appliance, it does not make anyone a model admin.
+  engine_route /v1/models
+  engine_route /v1/embeddings
+  cat <<'BLOCK'
+		respond `{"error":{"message":"this endpoint is not exposed by the gateway; the engine's native API is loopback-only","type":"sibilla_gateway","code":"endpoint_not_allowed"}}` 403
+	}
+BLOCK
+}
+
+# one engine route per allowed path; the Host rewrite is per-route
+# because ollama's DNS-rebinding guard (see the comment above) applies
+# to every proxied request
+engine_route() {
   cat <<BLOCK
-		reverse_proxy $upstream {
+		reverse_proxy $1 $upstream {
 			header_up Host {upstream_hostport}
 		}
-	}
 BLOCK
 }
 
