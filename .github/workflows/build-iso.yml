@@ -314,6 +314,13 @@ jobs:
           out=$(QUADLET_UNIT_DIRS="$QDIR" "$GEN" -dryrun 2>&1) || { echo "$out"; exit 1; }
           echo "$out" | grep -q "vllm.service" || { echo "vllm quadlet did not convert"; echo "$out"; exit 1; }
           echo "$out" | grep -q "webui.service" || { echo "webui quadlet did not convert"; echo "$out"; exit 1; }
+          # first-run admin bootstrap: the quadlet must read the env
+          # file and enable must write it (WebUI runtime stays outside
+          # CI, so this contract is asserted statically)
+          grep -q "EnvironmentFile=-/etc/llmd/webui.env" packages/llmd-webui/etc/containers/systemd/webui.container \
+            || { echo "webui quadlet lost the admin bootstrap env file"; exit 1; }
+          grep -q "WEBUI_ADMIN_PASSWORD" packages/llmd-webui/usr/bin/sibilla-webui \
+            || { echo "sibilla-webui lost the admin bootstrap"; exit 1; }
       - name: Validate man page
         # a page that does not render would ship broken on every
         # install; -ww makes groff warnings fatal here

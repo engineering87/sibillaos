@@ -21,6 +21,22 @@ case "${1:-}" in
   enable)
     need_root
     mkdir -p /var/lib/llmd/webui /etc/llmd
+    # First-run admin: upstream promotes whoever registers first, and
+    # sibilla setup deliberately leaves the firewall alone, so :3000
+    # can be reachable before the operator signs up. Create the
+    # administrator at startup instead (WEBUI_ADMIN_* env, supported
+    # by the pinned image): sign-up closes itself, nobody races the
+    # operator. Only on a fresh data dir: existing accounts are kept.
+    bootstrap=0
+    if [[ ! -s /var/lib/llmd/webui/webui.db && ! -s /etc/llmd/webui.env ]]; then
+      admin_pw=$(head -c32 /dev/urandom | base64 | tr -d '=+/' | cut -c1-24)
+      (umask 077; {
+        echo "WEBUI_ADMIN_EMAIL=admin@sibilla.local"
+        echo "WEBUI_ADMIN_PASSWORD=$admin_pw"
+        echo "WEBUI_ADMIN_NAME=SibillaOS Admin"
+      } > /etc/llmd/webui.env)
+      bootstrap=1
+    fi
     touch "$FLAG"
     systemctl daemon-reload
     # --no-block: the first start pulls a multi-GB image and a plain
@@ -33,6 +49,14 @@ case "${1:-}" in
     echo "Open WebUI enabled: http://$(hostname -I 2>/dev/null | awk '{print $1}'):3000"
     echo "The first pull of the container image can take several minutes;"
     echo "follow it with: journalctl -u webui.service -f"
+    if [[ "$bootstrap" -eq 1 ]]; then
+      echo "Administrator created at first start: admin@sibilla.local"
+      echo "Password (shown once; kept in root-only /etc/llmd/webui.env):"
+      echo "  $admin_pw"
+      echo "Sign-up is closed; add users from the admin panel."
+    elif [[ -s /var/lib/llmd/webui/webui.db ]]; then
+      echo "Existing WebUI data found: accounts kept, no admin bootstrap."
+    fi
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
       echo "Port 3000 is closed by the firewall; expose it deliberately with:"
       echo "  sudo ufw allow 3000/tcp"

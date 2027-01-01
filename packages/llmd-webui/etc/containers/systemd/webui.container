@@ -20,6 +20,13 @@ Network=host
 Environment=HOST=127.0.0.1
 Environment=PORT=3001
 Environment=OLLAMA_BASE_URL=http://127.0.0.1:11434
+# first-run admin bootstrap: sibilla-webui enable writes root-only
+# /etc/llmd/webui.env with WEBUI_ADMIN_EMAIL/PASSWORD/NAME before the
+# first start; upstream then creates the administrator at startup and
+# closes sign-up, so "first to register becomes admin" never races
+# anyone on the network (upstream documents the risk). The dash makes
+# the file optional: existing installations keep their accounts.
+EnvironmentFile=-/etc/llmd/webui.env
 # the interface keeps the upstream "Open WebUI" branding on purpose:
 # the Open WebUI License (clause 4) prohibits altering or replacing it
 # except for sub-50-user deployments or with written permission, and a
