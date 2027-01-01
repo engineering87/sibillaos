@@ -13,6 +13,16 @@ DIST="$DIR/dist"
 # branch (docs/releasing.md step 9).
 VERSION="${LLMD_VERSION:-0.13.0~dev}"
 LLMFIT_VERSION="0.9.36"
+
+# MIT requires the license and copyright notice to travel with the
+# binary. The repackaged upstream binaries (llmfit, llama.cpp,
+# whisper.cpp, oauth2-proxy) do not carry one inside their release
+# archives, so the verbatim upstream LICENSE texts, recorded from the
+# pinned tags, live in packages/licenses/ and ship at the Debian
+# location /usr/share/doc/<package>/copyright.
+ship_license() { # staging package upstream
+  install -Dm644 "$DIR/licenses/$3" "$1/usr/share/doc/$2/copyright"
+}
 mkdir -p "$DIST"
 
 # Target architecture: native by default (the arm64 CI jobs run on
@@ -153,6 +163,7 @@ Depends: llmd-gateway
 Maintainer: SibillaOS contributors
 Description: OIDC authentication for the WebUI (oauth2-proxy $OAUTH2_PROXY_VERSION, opt-in)
 EOF
+  ship_license "$staging" llmd-oidc oauth2-proxy
   dpkg-deb --build --root-owner-group "$staging" "$DIST/llmd-oidc_${VERSION}_${DEB_ARCH}.deb"
   rm -rf "$staging"
   echo "OK llmd-oidc ($DEB_ARCH, oauth2-proxy $OAUTH2_PROXY_VERSION)"
@@ -199,6 +210,7 @@ Recommends: ffmpeg
 Maintainer: SibillaOS contributors
 Description: Local speech-to-text behind the gateway (whisper.cpp $WHISPER_TAG, opt-in)
 EOF
+  ship_license "$staging" llmd-speech whisper.cpp
   dpkg-deb --build --root-owner-group "$staging" "$DIST/llmd-speech_${VERSION}_${DEB_ARCH}.deb"
   rm -rf "$staging"
   echo "OK llmd-speech ($DEB_ARCH, whisper.cpp $WHISPER_TAG)"
@@ -259,6 +271,7 @@ Breaks: llmd-rerank (<< $VERSION)
 Maintainer: SibillaOS contributors
 Description: Pinned llama.cpp server binary (llama.cpp $LLAMACPP_TAG, shared carrier)
 EOF
+  ship_license "$staging" llmd-llamacpp llama.cpp
   dpkg-deb --build --root-owner-group "$staging" "$DIST/llmd-llamacpp_${VERSION}_${DEB_ARCH}.deb"
   rm -rf "$staging"
   echo "OK llmd-llamacpp ($DEB_ARCH, llama.cpp $LLAMACPP_TAG)"
@@ -292,6 +305,7 @@ Architecture: $DEB_ARCH
 Maintainer: SibillaOS contributors
 Description: llmfit model recommender (repackaged upstream MIT binary)
 EOF
+  ship_license "$staging" llmd-llmfit llmfit
   dpkg-deb --build --root-owner-group "$staging" "$DIST/llmd-llmfit_${LLMFIT_VERSION}_${DEB_ARCH}.deb"
   rm -rf "$staging"
   echo "OK llmd-llmfit ($DEB_ARCH)"

@@ -26,10 +26,14 @@ order, because the post-tag half is the half that gets forgotten.
 ## After the tag - the forgettable half
 
 6. GitHub Release: draft on tag vX.Y.0, body = the full content of
-   `docs/releases/vX.Y.0.md`, attach the tag run's artifacts:
-   SHA256SUMS, SHA256SUMS-cloud-amd64, SHA256SUMS-cloud-arm64, both
-   SBOMs, installed-packages.tsv, the ISO `.part` files and the cloud
-   qcow2 parts. The previous release shows the expected set (14 assets).
+   `docs/releases/vX.Y.0.md`, attach the tag run's artifacts: both
+   SBOMs and installed-packages.tsv. The ISO `.part` files, the cloud
+   qcow2 parts and their SHA256SUMS are NOT published while the
+   Canonical trademark permission is pending (the images are modified
+   Ubuntu; see the README's Quick start note): CI attaches them only
+   when the PUBLISH_IMAGES repository variable is 'true'. Flip that
+   variable, and restore this step's full 14-asset list, only when the
+   permission arrives in writing.
 7. The demo: download the TAG run's `terminal-demo` artifact, then
    verify before swapping - `grep -c "X.Y.0" demo.svg` above zero,
    `grep -c "~dev" demo.svg` exactly zero (X.Y.0~dev is the dev

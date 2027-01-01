@@ -8,7 +8,9 @@ Wants=network-online.target
 ConditionPathExists=/etc/llmd/webui.enabled
 
 [Container]
-Image=ghcr.io/open-webui/open-webui:main
+# pinned like every other component; bump deliberately. v0.14.3 is the
+# release current at pin time and carries upstream security fixes
+Image=ghcr.io/open-webui/open-webui:v0.14.3
 # Host networking so the container reaches ollama on 127.0.0.1:11434
 # (ollama is deliberately loopback-only). Since v0.9 the interface
 # itself binds to loopback 3001 and Caddy fronts it on :3000 - one
@@ -18,9 +20,10 @@ Network=host
 Environment=HOST=127.0.0.1
 Environment=PORT=3001
 Environment=OLLAMA_BASE_URL=http://127.0.0.1:11434
-# the interface presents itself as part of the appliance; upstream
-# appends "(Open WebUI)" on its own, which is fair attribution
-Environment=WEBUI_NAME=SibillaOS
+# the interface keeps the upstream "Open WebUI" branding on purpose:
+# the Open WebUI License (clause 4) prohibits altering or replacing it
+# except for sub-50-user deployments or with written permission, and a
+# distribution cannot assume either for its users
 Volume=/var/lib/llmd/webui:/app/backend/data:Z
 # the workload never needs to gain privileges at runtime
 PodmanArgs=--security-opt=no-new-privileges

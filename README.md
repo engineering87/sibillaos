@@ -51,15 +51,15 @@ $ sudo sibilla setup
 
 `sibilla setup` detects the hardware, installs the engine if it is missing, pulls a fitting model and serves the API on port 8080. It is a good guest: it does not touch your firewall or your other package sources, and trying it is reversible: `sudo sibilla remove` takes out everything it installed, restores what it displaced and leaves the machine as it found it (CI verifies exactly that on every push).
 
-For a whole machine or a VM from scratch, install one of the images instead. Two paths, both end at the same place.
+For a whole machine or a VM from scratch, build one of the images and install it. Two paths, both end at the same place.
 
-**Cloud image (fastest, no USB).** Download the qcow2 for your architecture from [Releases](https://github.com/engineering87/sibillaos/releases), verify it against `SHA256SUMS-cloud-<arch>`, and boot it in your hypervisor with a cloud-init user-data that sets your user and SSH key, exactly as you would any Ubuntu cloud image.
+> Prebuilt images are currently not attached to releases. SibillaOS images are modified Ubuntu, and [Canonical's IP policy](https://canonical.com/legal/intellectual-property-policy) requires its approval to redistribute modified versions bearing its trademarks; a permission request is pending. CI still builds and tests both images on every push, and building your own takes one command (see [Building from source](#building-from-source)). If permission is granted, prebuilt images return to Releases.
 
-**ISO (bare metal or VM).** Download the `.part` files and `SHA256SUMS` from Releases, reassemble and verify, write to a USB drive, boot it and pick "Install SibillaOS (automated)":
+**Cloud image (fastest, no USB).** Build the qcow2 for your architecture (`bash cloud/build-cloud.sh`), and boot it in your hypervisor with a cloud-init user-data that sets your user and SSH key, exactly as you would any Ubuntu cloud image.
+
+**ISO (bare metal or VM).** Build it (`bash iso/build.sh`), write it to a USB drive, boot it and pick "Install SibillaOS (automated)":
 
 ```console
-$ cat sibillaos-*-amd64.iso.part* > sibillaos.iso
-$ sha256sum -c SHA256SUMS
 $ sudo dd if=sibillaos.iso of=/dev/sdX bs=4M status=progress
 ```
 
@@ -99,7 +99,7 @@ The installer detects your hardware and makes the decisions a human would otherw
 
 | | |
 |---|---|
-| **Engine selection** | vLLM in an OCI container on datacenter GPUs (24 GB VRAM and up), Ollama everywhere else, CPU-only machines included. |
+| **Engine selection** | vLLM in an OCI container on datacenter GPUs (24 GB VRAM and up), Ollama everywhere else, CPU-only machines included. Since 0.12 a pinned llama.cpp server is the opt-in third engine, serving the sharded and multimodal GGUFs the other paths cannot. |
 | **Model sizing** | [llmfit](https://github.com/AlexsJones/llmfit) recommends only models that actually fit your VRAM and RAM, with the best quantization and a speed estimate. |
 | **Curated catalog** | Permissively licensed (Apache-2.0/MIT), non-gated Hugging Face repos; the large tier alone adds the ollama.com registry, with the same sha256 digest verification. Verified ids, signed list. |
 | **Resilient download** | The model is pulled from Hugging Face during install and resumed at first boot if the connection drops. |
@@ -144,7 +144,7 @@ The engines never listen off-host: the gateway is the only door in. The full dec
 
 ## Building from source
 
-Prebuilt images are the quick path above; to build your own you only need `xorriso` and `curl` (no root). The build downloads the official Ubuntu 24.04 live-server ISO, verifies its checksum and repacks it with the SibillaOS autoinstall, packages and branding:
+Building your own image is the current path (see the trademark note in the Quick start); you only need `xorriso` and `curl` (no root). The build downloads the official Ubuntu 24.04 live-server ISO, verifies its checksum and repacks it with the SibillaOS autoinstall, packages and branding:
 
 ```bash
 sudo apt-get install xorriso
@@ -192,7 +192,7 @@ SibillaOS is an integration: the value it adds lives around excellent upstream p
 | [vLLM](https://github.com/vllm-project/vllm) | The datacenter-GPU inference engine | Apache-2.0 |
 | [llmfit](https://github.com/AlexsJones/llmfit) by Alex Jones | Hardware-aware model recommendation: which models actually fit this machine, at which quantization ([llmfit.org](https://www.llmfit.org/)) | MIT |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) by Georgi Gerganov and the ggml authors | Local speech-to-text behind the gateway | MIT |
-| [llama.cpp](https://github.com/ggml-org/llama.cpp) by Georgi Gerganov and the ggml authors | Local reranking behind the gateway | MIT |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) by Georgi Gerganov and the ggml authors | The third engine, plus reranking and the guard verdict model | MIT |
 | [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy) | OIDC login for the WebUI | MIT |
 | [Caddy](https://github.com/caddyserver/caddy) | The authenticated gateway | Apache-2.0 |
 | [Open WebUI](https://github.com/open-webui/open-webui) | The opt-in chat interface | BSD-3-Clause based |
