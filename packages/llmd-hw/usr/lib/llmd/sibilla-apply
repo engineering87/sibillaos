@@ -50,6 +50,26 @@ conf_get() {
   sed -n "s/^$1=//p" /etc/llmd/gateway.conf | head -1
 }
 
+# A profile is data, never code: it arrives from cloud-init, a fleet
+# push or a USB stick, and this script runs as root. Parse the known
+# keys and refuse everything else instead of sourcing the file. The
+# variables are the caller's locals (bash dynamic scoping).
+load_profile() {
+  local line key val n=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    if ! [[ "$line" =~ ^(MODEL|TLS|METRICS|MCP|WEBUI|SPEECH|RERANK|GUARD)=([A-Za-z0-9._:/@+-]*|\"[A-Za-z0-9._:/@+-]*\")[[:space:]]*(#.*)?$ ]]; then
+      echo "invalid profile line $n in $1 (expected KEY=value with a known key)" >&2
+      exit 1
+    fi
+    key="${BASH_REMATCH[1]}"
+    val="${BASH_REMATCH[2]//\"/}"
+    printf -v "$key" '%s' "$val"
+  done < "$1"
+}
+
 read_state() {
   CUR_MODEL=$(cat /etc/llmd/model 2>/dev/null || true)
   local mode host email
@@ -103,8 +123,7 @@ cmd_apply() {
   [[ -r "$file" ]] || { echo "no readable profile at $file" >&2; usage; }
 
   local MODEL="" TLS="" METRICS="" MCP="" WEBUI="" SPEECH="" RERANK="" GUARD=""
-  # shellcheck disable=SC1090
-  . "$file"
+  load_profile "$file"
 
   # validate everything before touching anything
   if [[ -n "$TLS" ]] && ! [[ "$TLS" =~ ^(off|internal:[^:[:space:]]+|acme:[^:[:space:]]+:[^:[:space:]]+)$ ]]; then
@@ -241,8 +260,7 @@ cmd_check() {
 
   if [[ -s /etc/llmd/profile ]]; then
     local MODEL="" TLS="" METRICS="" MCP="" WEBUI="" SPEECH="" RERANK="" GUARD=""
-    # shellcheck disable=SC1091
-    . /etc/llmd/profile
+    load_profile /etc/llmd/profile
     local key want cur
     for key in MODEL TLS METRICS MCP WEBUI SPEECH RERANK GUARD; do
       want="${!key}"

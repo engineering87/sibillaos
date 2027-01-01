@@ -11,7 +11,7 @@ Type=notify
 ExecStart=/usr/bin/python3 /usr/lib/llmd/llmd-mcp-server
 Restart=on-failure
 RestartSec=2
-# The server reads only /etc/llmd/engine and /etc/llmd/model, never
+# The server reads only engine, model and guard in /etc/llmd, never
 # the API keys: authentication lives at the gateway. A dynamic user
 # with the standard SibillaOS sandbox is enough.
 DynamicUser=yes

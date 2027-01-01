@@ -28,6 +28,7 @@ ADDR = os.environ.get("LLMD_MCP_ADDR", "127.0.0.1")
 PORT = int(os.environ.get("LLMD_MCP_PORT", "8765"))
 ENGINE_FILE = os.environ.get("LLMD_ENGINE_FILE", "/etc/llmd/engine")
 MODEL_FILE = os.environ.get("LLMD_MODEL_FILE", "/etc/llmd/model")
+GUARD_FILE = os.environ.get("LLMD_GUARD_FILE", "/etc/llmd/guard")
 
 SUPPORTED_VERSIONS = ("2025-03-26", "2025-06-18", "2025-11-25")
 DEFAULT_VERSION = "2025-06-18"
@@ -94,14 +95,29 @@ def upstream_base():
     # Same engine-to-port mapping as llmd-gateway-render; both engines
     # speak the OpenAI API on loopback.
     engine = read_first_line(ENGINE_FILE, "ollama")
-    port = "8000" if engine == "vllm" else "11434"
+    port = {"vllm": "8000", "llamacpp": "8095"}.get(engine, "11434")
     return "http://127.0.0.1:%s/v1" % port
 
 
-def engine_request(path, payload, timeout):
+def chat_base():
+    # With the guard on, chat goes through the guard proxy exactly as
+    # /v1/chat/completions does at the gateway: this server must not be
+    # a second, unscreened door to the engine. Read on every call, so
+    # toggling the guard needs no restart here.
+    try:
+        with open(GUARD_FILE, encoding="ascii") as f:
+            guard = f.readline().strip()
+    except FileNotFoundError:
+        guard = "off"
+    except (OSError, ValueError):
+        guard = "on"  # state unreadable: assume screened, fail closed
+    return upstream_base() if guard in ("", "off") else "http://127.0.0.1:8093/v1"
+
+
+def engine_request(path, payload, timeout, base=None):
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(
-        upstream_base() + path,
+        (base or upstream_base()) + path,
         data=data,
         headers={"Content-Type": "application/json"},
         method="POST" if data else "GET",
@@ -128,7 +144,8 @@ def tool_chat(args):
         "temperature": float(args.get("temperature", 0.7)),
     }
     try:
-        reply = engine_request("/chat/completions", body, timeout=300)
+        reply = engine_request("/chat/completions", body, timeout=300,
+                               base=chat_base())
         message = reply["choices"][0]["message"]
         # some models put everything in a reasoning field
         text = message.get("content") or message.get("reasoning") or ""
