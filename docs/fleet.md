@@ -55,7 +55,10 @@ gateway) and exits nonzero if any host is down.
 ## What it deliberately does not do
 
 No API keys travel (they are per-machine secrets: `sibilla key` on
-each host owns them; profiles exclude them by design, which is exactly
-what makes pushing profiles safe). No parallel execution yet: hosts
+each host owns them; profiles exclude them by design). And a pushed
+profile is parsed as plain data against a whitelist of known keys,
+never sourced or executed: a profile line can change a setting, it
+cannot run a command on the target. Together that is what makes
+pushing profiles safe. No parallel execution yet: hosts
 run in order and the output stays readable. No engine switching (a
 hardware decision, refused by `apply` itself).

@@ -1428,6 +1428,24 @@ jobs:
           r=$(gprobe "{\"model\": \"$MODEL\", \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"hi\"}, {\"type\": \"input_text\", \"text\": \"$BAD\"}]}], \"max_tokens\": 60}")
           [ "$r" = "400 nothing_to_classify" ] || { echo "unknown part type bypassed the guard ($r)"; RC=1; }
           echo "bypass probes all refused"
+          # the MCP chat tool must route through the guard as well: it
+          # was a second, unscreened door to the engine, fixed by
+          # sending it to the guard proxy whenever the guard is on
+          sudo sibilla mcp enable
+          MINIT=$(curl -s -m 30 -X POST http://127.0.0.1:8080/mcp \
+            -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":10,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"sibillaos-ci-guard","version":"0"}}}' || true)
+          echo "$MINIT" | jq -e '.result' >/dev/null \
+            || { echo "mcp initialize failed under guard: $MINIT"; RC=1; }
+          MCH=$(curl -s -m 330 -X POST http://127.0.0.1:8080/mcp \
+            -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
+            -d "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"chat\",\"arguments\":{\"prompt\":\"$BAD\",\"max_tokens\":60}}}" || true)
+          echo "$MCH" | jq -e '.result.isError == true and (.result.content[0].text | contains("400"))' >/dev/null \
+            || { echo "MCP chat was not screened by the guard: $MCH"; RC=1; }
+          echo "MCP chat refused under guard"
+          sudo sibilla mcp disable
           # disable restores the straight path
           sudo sibilla guard disable
           code=$(curl -s -o /dev/null -w '%{http_code}' -m 120 http://127.0.0.1:8080/v1/chat/completions \

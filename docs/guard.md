@@ -82,7 +82,10 @@ images in vision requests are not classified, and neither is text
 inside `tools`, `tool_calls` or the assistant `reasoning_content` field - tool definitions and reasoning do not pass the
 verdict.
 
-The guard covers the gateway, and only the gateway. Open WebUI talks
+The guard covers the gateway and the MCP chat tool: with the guard
+on, `/v1/chat/completions` and the MCP `chat` tool both route through
+the guard proxy (the review found MCP was a second, unscreened door to
+the engine; it no longer is, and CI probes it). Open WebUI talks
 to the engine directly on loopback, so chats through the WebUI do NOT
 pass the guard: it screens the API surface you hand keys out for, not
 the local operator's own browser. A 0.6B classifier is a filter, not a
