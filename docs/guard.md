@@ -79,7 +79,7 @@ every message, whatever its role; a content part of a type the guard
 does not recognize (vLLM also reads `input_text`, `output_text`,
 `thinking` and bare strings as text) is refused rather than skipped;
 images in vision requests are not classified, and neither is text
-inside `tools` or `tool_calls` - tool definitions do not pass the
+inside `tools`, `tool_calls` or the assistant `reasoning_content` field - tool definitions and reasoning do not pass the
 verdict.
 
 The guard covers the gateway, and only the gateway. Open WebUI talks
