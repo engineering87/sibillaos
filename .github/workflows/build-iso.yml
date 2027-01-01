@@ -373,7 +373,10 @@ jobs:
         with:
           name: sibillaos-iso
           path: out/*.iso
-          retention-days: 14
+          # the artifact is a modified Ubuntu image: it exists only so
+          # the test jobs of the same run can download it, one day is
+          # the minimum GitHub allows and more would be distribution
+          retention-days: 1
       - name: Generate checksums
         run: |
           cd out
@@ -2293,7 +2296,9 @@ jobs:
         with:
           name: sibillaos-cloud-${{ matrix.arch }}
           path: out/*.qcow2
-          retention-days: 14
+          # same one-day minimum as the ISO artifact: test plumbing,
+          # not distribution
+          retention-days: 1
       - name: Prepare cloud release assets (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

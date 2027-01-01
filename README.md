@@ -53,7 +53,7 @@ $ sudo sibilla setup
 
 For a whole machine or a VM from scratch, build one of the images and install it. Two paths, both end at the same place.
 
-> Prebuilt images are currently not attached to releases. SibillaOS images are modified Ubuntu, and [Canonical's IP policy](https://canonical.com/legal/intellectual-property-policy) requires its approval to redistribute modified versions bearing its trademarks; a permission request is pending. CI still builds and tests both images on every push, and building your own takes one command (see [Building from source](#building-from-source)). If permission is granted, prebuilt images return to Releases.
+> Prebuilt images are currently not attached to releases. SibillaOS images are modified Ubuntu, and [Canonical's IP policy](https://canonical.com/legal/intellectual-property-policy) requires its approval to redistribute modified versions bearing its trademarks; until Canonical grants that permission, no prebuilt image is distributed. CI still builds and tests both images on every push, and building your own takes one command (see [Building from source](#building-from-source)). If permission is granted, prebuilt images return to Releases.
 
 **Cloud image (fastest, no USB).** Build the qcow2 for your architecture (`bash cloud/build-cloud.sh`), and boot it in your hypervisor with a cloud-init user-data that sets your user and SSH key, exactly as you would any Ubuntu cloud image.
 
@@ -144,7 +144,7 @@ The engines never listen off-host: the gateway is the only door in. The full dec
 
 ## Building from source
 
-Building your own image is the current path (see the trademark note in the Quick start); you only need `xorriso` and `curl` (no root). The build downloads the official Ubuntu 24.04 live-server ISO, verifies its checksum and repacks it with the SibillaOS autoinstall, packages and branding:
+Building your own image is the current path (see the trademark note in the Quick start); you only need `xorriso` and `curl` (no root). The build downloads the official Ubuntu 26.04 live-server ISO, verifies its checksum and repacks it with the SibillaOS autoinstall, packages and branding:
 
 ```bash
 sudo apt-get install xorriso
@@ -195,7 +195,7 @@ SibillaOS is an integration: the value it adds lives around excellent upstream p
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) by Georgi Gerganov and the ggml authors | The third engine, plus reranking and the guard verdict model | MIT |
 | [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy) | OIDC login for the WebUI | MIT |
 | [Caddy](https://github.com/caddyserver/caddy) | The authenticated gateway | Apache-2.0 |
-| [Open WebUI](https://github.com/open-webui/open-webui) | The opt-in chat interface | BSD-3-Clause based |
+| [Open WebUI](https://github.com/open-webui/open-webui) | The opt-in chat interface | Open WebUI License (BSD-3-Clause + branding clause) |
 
 ## License
 

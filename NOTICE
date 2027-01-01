@@ -11,10 +11,11 @@ countries. All other trademarks are the property of their respective
 owners.
 
 The images bundle the following components, each under its own
-license: Ollama (MIT), vLLM (Apache-2.0), llmfit (MIT), whisper.cpp
-(MIT), llama.cpp (MIT), oauth2-proxy (MIT), Caddy (Apache-2.0, installed from the
-Ubuntu archive). Open WebUI is pulled at the user's request and is not
-part of the images. NVIDIA drivers are installed from the Ubuntu
+license: Ollama (MIT), llmfit (MIT), whisper.cpp (MIT), llama.cpp
+(MIT), oauth2-proxy (MIT), Caddy (Apache-2.0, installed from the
+Ubuntu archive). vLLM (Apache-2.0) and Open WebUI run as containers
+pulled from their upstream registries at the user's request and are
+not part of the images. NVIDIA drivers are installed from the Ubuntu
 restricted component and are not redistributed by this project.
 Language models are downloaded by the user under their respective
 licenses and are not redistributed.
