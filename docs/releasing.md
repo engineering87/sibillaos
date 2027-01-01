@@ -29,7 +29,7 @@ order, because the post-tag half is the half that gets forgotten.
    `docs/releases/vX.Y.0.md`, attach the tag run's artifacts: both
    SBOMs and installed-packages.tsv. The ISO `.part` files, the cloud
    qcow2 parts and their SHA256SUMS are NOT published while the
-   Canonical trademark permission is pending (the images are modified
+   Canonical trademark permission has not been granted (the images are modified
    Ubuntu; see the README's Quick start note): CI attaches them only
    when the PUBLISH_IMAGES repository variable is 'true'. Flip that
    variable, and restore this step's full 14-asset list, only when the

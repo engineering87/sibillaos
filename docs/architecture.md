@@ -31,7 +31,7 @@ Targets: headless servers and desktop workstations.
 | Area | Decision |
 |---|---|
 | Name | SibillaOS (checked available on 2026-07-03; only namesake found: a Python ORM called "sibilla") |
-| Base | Ubuntu 24.04 LTS |
+| Base | Ubuntu 26.04 LTS (started on 24.04, series jump in the v0.10 cycle, see changelog v0.16) |
 | Engine | Automatic detection: vLLM or Ollama depending on hardware |
 | vLLM deployment | OCI container (official image, podman + systemd/Quadlet) |
 | Targets | Headless server and desktop |
@@ -42,9 +42,9 @@ Targets: headless servers and desktop workstations.
 
 ## 3. Base distribution
 
-Ubuntu 24.04 LTS (server: minimal ISO; desktop: GNOME variant).
+Ubuntu 26.04 LTS (server: minimal ISO; desktop: GNOME variant).
 
-Reasons: NVIDIA drivers and the CUDA runtime are available and well maintained in the official repositories, autoinstall (Subiquity) is mature for automated installs, and the release has five years of support. A valid alternative for a leaner, community-driven base is Debian 13 "trixie" (current stable, 6.12 LTS kernel, supported until 2028 plus LTS until 2030, see [debian.org/releases](https://www.debian.org/releases/stable/)); its drawback is older NVIDIA drivers. Ubuntu 26.04 LTS is newer but worth adopting only once the NVIDIA ecosystem catches up.
+Reasons: NVIDIA drivers and the CUDA runtime are available and well maintained in the official repositories, autoinstall (Subiquity) is mature for automated installs, and an LTS release carries five years of support. The project started on 24.04 LTS and moved to 26.04 LTS in the v0.10 cycle, once the two-path spike showed both install paths green on the new series (changelog v0.16 records the jump). A valid alternative for a leaner, community-driven base remains Debian stable; its drawback is older NVIDIA drivers.
 
 ## 4. Stack
 
@@ -62,7 +62,7 @@ Reasons: NVIDIA drivers and the CUDA runtime are available and well maintained i
 |  (model recommendation), NVIDIA/CUDA or     |
 |  ROCm drivers, CPU fallback                 |
 +---------------------------------------------+
-|  Ubuntu 24.04 LTS minimal (server)          |
+|  Ubuntu 26.04 LTS minimal (server)          |
 |  + optional desktop (GNOME minimal)         |
 +---------------------------------------------+
 ```
@@ -109,7 +109,7 @@ Note: llmfit is currently distributed via script/brew/scoop/cargo/pip, not as a 
 
 ## 7. ISO build
 
-- Tooling: repack of the official Ubuntu 24.04 live-server ISO with xorriso (`-boot_image any replay` keeps the original hybrid BIOS+UEFI boot setup). The build overlays the autoinstall seed (/nocloud), the llmd packages and branding (/sibilla) and a custom GRUB menu. No root required.
+- Tooling: repack of the official Ubuntu 26.04 live-server ISO with xorriso (`-boot_image any replay` keeps the original hybrid BIOS+UEFI boot setup). The build overlays the autoinstall seed (/nocloud), the llmd packages and branding (/sibilla) and a custom GRUB menu. No root required.
 - The llmd packages, engines and llmfit are installed by autoinstall late-commands; NVIDIA drivers come from the Ubuntu restricted component via the installer's own driver handling.
 - ISO size: close to the upstream live-server image (about 3 GB).
 - Own APT repository for the llmd-* packages and the engines. vLLM runs in an OCI container (official vllm/vllm-openai image) managed by podman with systemd units generated via Quadlet: CUDA dependencies isolated from the system, atomic updates, instant rollback. The image is not shipped in the ISO (several GB); it is downloaded at install time only when the hardware justifies vLLM.
