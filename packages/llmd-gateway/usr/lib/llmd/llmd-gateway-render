@@ -126,8 +126,8 @@ BLOCK
   fi
   if [[ "$guard" == "on" ]]; then
     # the guard proxy (llmd-guard-proxy.service) takes the chat route
-    # INSTEAD of the engine: the verdict model screens the last user
-    # message and the request reaches the engine untouched or not at
+    # INSTEAD of the engine: the verdict model screens the text of
+    # every message and the request reaches the engine untouched or not at
     # all. The allowlist below is what makes this airtight: with a
     # catch-all proxy, /v1/completions or the engine's native
     # /api/generate would have reached the engine unscreened.

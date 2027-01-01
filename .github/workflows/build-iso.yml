@@ -1445,7 +1445,7 @@ jobs:
           echo "$MCH" | jq -e '.result.isError == true and (.result.content[0].text | contains("400"))' >/dev/null \
             || { echo "MCP chat was not screened by the guard: $MCH"; RC=1; }
           echo "MCP chat refused under guard"
-          sudo sibilla mcp disable
+          # mcp stays on: the declarative profile step below expects it
           # disable restores the straight path
           sudo sibilla guard disable
           code=$(curl -s -o /dev/null -w '%{http_code}' -m 120 http://127.0.0.1:8080/v1/chat/completions \
@@ -1786,6 +1786,15 @@ jobs:
           else
             grep -q "invalid METRICS value" bad.out || { echo "unexpected rejection:"; cat bad.out; RC=1; }
           fi
+          # a profile is data: shell syntax must be refused, never run
+          rm -f /tmp/profile-pwned
+          printf 'MODEL=$(touch /tmp/profile-pwned)\n' > /tmp/bad.profile
+          if sudo sibilla apply /tmp/bad.profile >bad.out 2>&1; then
+            echo "a profile with shell syntax was accepted"; RC=1
+          else
+            grep -q "invalid profile line" bad.out || { echo "unexpected rejection:"; cat bad.out; RC=1; }
+          fi
+          [ ! -e /tmp/profile-pwned ] || { echo "a profile line was executed as root"; RC=1; }
           # back to the baseline for the steps that follow
           printf 'MODEL=hf.co/bartowski/Qwen_Qwen3-0.6B-GGUF:Q4_K_M\nMETRICS=off\n' > /tmp/profile
           sudo sibilla apply /tmp/profile >/dev/null
