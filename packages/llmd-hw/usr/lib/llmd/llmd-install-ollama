@@ -123,6 +123,12 @@ if [[ "$ROCM_ONLY" -eq 0 ]]; then
   install -o0 -g0 -m755 -d "$INSTALL_DIR/bin" "$INSTALL_DIR/lib/ollama"
   echo "installing ollama ${OLLAMA_VERSION} (verified) to $INSTALL_DIR"
   extract "ollama-linux-${ARCH}.tar.zst"
+  # MIT: the notice travels with the binary. The release tarball does
+  # not carry one, so llmd-hw ships the verbatim LICENSE from the
+  # pinned tag and it lands at the Debian location here
+  if [[ -f /usr/share/llmd/licenses/ollama ]]; then
+    install -Dm644 /usr/share/llmd/licenses/ollama /usr/share/doc/ollama/copyright
+  fi
 fi
 if [[ "$WANT_ROCM" -eq 1 ]]; then
   extract "ollama-linux-amd64-rocm.tar.zst"

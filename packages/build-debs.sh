@@ -110,6 +110,10 @@ SRC
   if [[ "$name" == "llmd-engine-ollama" ]]; then
     mkdir -p "$staging/var/lib/llmd/models/ollama"
   fi
+  # every llmd package carries its license text at the Debian location
+  # (the repackaged upstream binaries ship their upstream text instead,
+  # via ship_license in their own build sections)
+  install -Dm644 "$DIR/../LICENSE" "$staging/usr/share/doc/$name/copyright"
   dpkg-deb --build --root-owner-group "$staging" "$DIST/${name}_${VERSION}_all.deb"
   rm -rf "$staging"
   echo "OK $name"
@@ -331,6 +335,7 @@ Description: SibillaOS LLM stack (metapackage)
  installing, run 'sudo sibilla setup' to detect the hardware, install
  the inference engine and serve an OpenAI-compatible API.
 EOF
+  install -Dm644 "$DIR/../LICENSE" "$staging/usr/share/doc/llmd/copyright"
   dpkg-deb --build --root-owner-group "$staging" "$DIST/llmd_${VERSION}_all.deb"
   rm -rf "$staging"
   echo "OK llmd (metapackage)"

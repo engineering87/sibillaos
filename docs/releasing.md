@@ -33,7 +33,11 @@ order, because the post-tag half is the half that gets forgotten.
    Ubuntu; see the README's Quick start note): CI attaches them only
    when the PUBLISH_IMAGES repository variable is 'true'. Flip that
    variable, and restore this step's full 14-asset list, only when the
-   permission arrives in writing.
+   permission arrives in writing. Before flipping, remember that the
+   images redistribute third-party binaries: the llmd debs inside them
+   carry their copyright files and llmd-install-ollama places ollama's
+   MIT notice at /usr/share/doc/ollama/copyright, so a published image
+   ships every notice; keep that true for anything the images grow.
 7. The demo: download the TAG run's `terminal-demo` artifact, then
    verify before swapping - `grep -c "X.Y.0" demo.svg` above zero,
    `grep -c "~dev" demo.svg` exactly zero (X.Y.0~dev is the dev
