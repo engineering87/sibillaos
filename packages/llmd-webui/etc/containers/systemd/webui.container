@@ -24,9 +24,12 @@ Environment=OLLAMA_BASE_URL=http://127.0.0.1:11434
 # /etc/llmd/webui.env with WEBUI_ADMIN_EMAIL/PASSWORD/NAME before the
 # first start; upstream then creates the administrator at startup and
 # closes sign-up, so "first to register becomes admin" never races
-# anyone on the network (upstream documents the risk). The dash makes
-# the file optional: existing installations keep their accounts.
-EnvironmentFile=-/etc/llmd/webui.env
+# anyone on the network (upstream documents the risk). The file is
+# read by systemd ([Service] below), where the dash makes it optional,
+# and the values are handed over by name: Quadlet's own
+# EnvironmentFile= knows no dash, it would take "-/etc/..." as a path
+# relative to this directory and the container would never start.
+PodmanArgs=--env=WEBUI_ADMIN_EMAIL --env=WEBUI_ADMIN_PASSWORD --env=WEBUI_ADMIN_NAME
 # the interface keeps the upstream "Open WebUI" branding on purpose:
 # the Open WebUI License (clause 4) prohibits altering or replacing it
 # except for sub-50-user deployments or with written permission, and a
@@ -36,6 +39,7 @@ Volume=/var/lib/llmd/webui:/app/backend/data:Z
 PodmanArgs=--security-opt=no-new-privileges
 
 [Service]
+EnvironmentFile=-/etc/llmd/webui.env
 Restart=on-failure
 TimeoutStartSec=900
 

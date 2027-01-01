@@ -47,6 +47,10 @@ installs until you open it deliberately, exactly as before.
 
 ## Limits stated plainly
 
+The provider decides who reaches the WebUI, not who has an account
+there: sign-up is closed from the first start, so the administrator
+(created by `sibilla webui enable`) adds the users.
+
 This protects the WebUI, not the API: /v1/* on port 8080 answers to
 bearer keys, with or without OIDC. The secret and the cookie key are
 per-machine and never enter declarative profiles (`sibilla apply`

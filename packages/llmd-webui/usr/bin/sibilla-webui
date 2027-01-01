@@ -3,6 +3,8 @@
 set -euo pipefail
 
 FLAG=/etc/llmd/webui.enabled
+ADMIN_ENV=/etc/llmd/webui.env
+DB=/var/lib/llmd/webui/webui.db
 
 usage() {
   cat <<USAGE
@@ -13,6 +15,18 @@ usage: sibilla-webui COMMAND
   status    show whether the interface is enabled and running
 USAGE
   exit 1
+}
+
+# Accounts in the WebUI database; 0 when there is none yet. The file
+# alone proves nothing: it exists from the first start, before anyone
+# signed up.
+webui_users() {
+  [[ -s "$DB" ]] || { echo 0; return; }
+  python3 - "$DB" <<'PY' 2>/dev/null || echo 0
+import sqlite3, sys
+con = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
+print(con.execute('SELECT count(*) FROM "user"').fetchone()[0])
+PY
 }
 
 need_root() { [[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }; }
@@ -26,22 +40,29 @@ case "${1:-}" in
     # can be reachable before the operator signs up. Create the
     # administrator at startup instead (WEBUI_ADMIN_* env, supported
     # by the pinned image): sign-up closes itself, nobody races the
-    # operator. Only on a fresh data dir: existing accounts are kept.
-    bootstrap=0
-    if [[ ! -s /var/lib/llmd/webui/webui.db && ! -s /etc/llmd/webui.env ]]; then
+    # operator. Upstream ignores these values once an account exists,
+    # so existing accounts are kept.
+    users=$(webui_users)
+    admin_pw=""
+    if [[ "$users" -eq 0 && ! -s "$ADMIN_ENV" ]]; then
       admin_pw=$(head -c32 /dev/urandom | base64 | tr -d '=+/' | cut -c1-24)
       (umask 077; {
         echo "WEBUI_ADMIN_EMAIL=admin@sibilla.local"
         echo "WEBUI_ADMIN_PASSWORD=$admin_pw"
         echo "WEBUI_ADMIN_NAME=SibillaOS Admin"
-      } > /etc/llmd/webui.env)
-      bootstrap=1
+      } > "$ADMIN_ENV")
     fi
     touch "$FLAG"
     systemctl daemon-reload
     # --no-block: the first start pulls a multi-GB image and a plain
     # start would sit silent until the download finishes
-    systemctl start --no-block webui.service
+    # with no account yet a running container must restart, or it would
+    # keep serving the open sign-up page without the administrator
+    if [[ "$users" -eq 0 ]]; then
+      systemctl restart --no-block webui.service
+    else
+      systemctl start --no-block webui.service
+    fi
     # the gateway fronts the interface on :3000 (the container itself
     # is loopback-only), so the Caddyfile must learn the new block
     /usr/lib/llmd/llmd-gateway-render
@@ -49,13 +70,20 @@ case "${1:-}" in
     echo "Open WebUI enabled: http://$(hostname -I 2>/dev/null | awk '{print $1}'):3000"
     echo "The first pull of the container image can take several minutes;"
     echo "follow it with: journalctl -u webui.service -f"
-    if [[ "$bootstrap" -eq 1 ]]; then
-      echo "Administrator created at first start: admin@sibilla.local"
-      echo "Password (shown once; kept in root-only /etc/llmd/webui.env):"
-      echo "  $admin_pw"
-      echo "Sign-up is closed; add users from the admin panel."
-    elif [[ -s /var/lib/llmd/webui/webui.db ]]; then
-      echo "Existing WebUI data found: accounts kept, no admin bootstrap."
+    if [[ "$users" -eq 0 ]]; then
+      echo "Administrator created at first start: $(sed -n 's/^WEBUI_ADMIN_EMAIL=//p' "$ADMIN_ENV")"
+      # only a terminal sees the password: first boot and fleet runs
+      # end up in the journal or in someone else's log
+      if [[ -n "$admin_pw" && -t 1 ]]; then
+        echo "Initial password (also in root-only $ADMIN_ENV):"
+        echo "  $admin_pw"
+      else
+        echo "Initial password: sudo grep PASSWORD $ADMIN_ENV"
+      fi
+      echo "Change it after the first login. Sign-up is closed; add users"
+      echo "from the admin panel."
+    else
+      echo "Existing WebUI accounts kept, no admin bootstrap."
     fi
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
       echo "Port 3000 is closed by the firewall; expose it deliberately with:"

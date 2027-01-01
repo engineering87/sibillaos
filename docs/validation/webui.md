@@ -35,8 +35,10 @@ Work through it in order; every step has an expected outcome.
    (`ssh -L 3000:localhost:3000 user@machine`). Expected: a browser
    on `http://MACHINE:3000` (or the tunnel) shows the Open WebUI
    first-run page.
-3. Account: create the first account. Expected: it becomes the
-   administrator account and lands in the chat view. Record the
+3. Account: sign in with the administrator printed by `webui enable`
+   (kept in root-only `/etc/llmd/webui.env`), then change its password.
+   Expected: the sign-up page is closed and the login lands in the chat
+   view. Record the
    version shown in the interface.
 4. Model visibility. Expected: the model served by SibillaOS appears
    in the model selector (Open WebUI reads it from the loopback

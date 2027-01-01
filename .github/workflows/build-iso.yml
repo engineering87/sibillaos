@@ -317,8 +317,14 @@ jobs:
           # first-run admin bootstrap: the quadlet must read the env
           # file and enable must write it (WebUI runtime stays outside
           # CI, so this contract is asserted statically)
-          grep -q "EnvironmentFile=-/etc/llmd/webui.env" packages/llmd-webui/etc/containers/systemd/webui.container \
-            || { echo "webui quadlet lost the admin bootstrap env file"; exit 1; }
+          wexec=$(echo "$out" | grep "ExecStart=.*open-webui")
+          echo "$wexec" | grep -q -- "--env=WEBUI_ADMIN_PASSWORD" \
+            || { echo "webui quadlet lost the admin bootstrap"; echo "$wexec"; exit 1; }
+          # Quadlet resolves a dashed EnvironmentFile as a relative path
+          # and the container never starts: no --env-file may appear
+          if echo "$wexec" | grep -q -- "--env-file"; then
+            echo "webui quadlet would require an env file"; echo "$wexec"; exit 1
+          fi
           grep -q "WEBUI_ADMIN_PASSWORD" packages/llmd-webui/usr/bin/sibilla-webui \
             || { echo "sibilla-webui lost the admin bootstrap"; exit 1; }
       - name: Validate man page
